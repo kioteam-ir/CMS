@@ -66,6 +66,8 @@ pub struct ClaimMapping {
     pub display_name_claim: Option<String>,
     pub email_claim: Option<String>,
     pub admin_roles: Vec<String>,
+    /// Coarse permission claim strings that confer full CMS administrator status.
+    pub admin_permissions: Vec<String>,
 }
 
 impl Default for ClaimMapping {
@@ -82,8 +84,23 @@ impl Default for ClaimMapping {
                 "super_admin".to_owned(),
                 "cms_admin".to_owned(),
             ],
+            admin_permissions: vec![
+                "cms:admin".to_owned(),
+                "admin".to_owned(),
+                "cms:*".to_owned(),
+                "*".to_owned(),
+            ],
         }
     }
+}
+
+/// Checks case-insensitively whether any actor role matches configured admin roles.
+pub fn has_admin_role(roles: &[String], admin_roles: &[String]) -> bool {
+    roles.iter().any(|role| {
+        admin_roles
+            .iter()
+            .any(|admin_role| role.eq_ignore_ascii_case(admin_role))
+    })
 }
 
 /// Configuration for verifying JWT tokens minted by the host website.

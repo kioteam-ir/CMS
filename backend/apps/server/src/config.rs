@@ -161,6 +161,11 @@ fn load_auth_config() -> CoreResult<AuthConfig> {
         JwtKeyMaterial::PublicKeyPem(pem.replace("\\n", "\n"))
     };
 
+    let admin_permissions = match env_opt("CMS_JWT_ADMIN_PERMISSIONS") {
+        Some(raw) => parse_csv(&raw),
+        None => default_claims.admin_permissions,
+    };
+
     let claims = ClaimMapping {
         user_id_claim: env_or("CMS_JWT_USER_ID_CLAIM", &default_claims.user_id_claim),
         roles_claim: env_or("CMS_JWT_ROLES_CLAIM", &default_claims.roles_claim),
@@ -173,6 +178,7 @@ fn load_auth_config() -> CoreResult<AuthConfig> {
             .or(default_claims.display_name_claim),
         email_claim: env_opt("CMS_JWT_EMAIL_CLAIM").or(default_claims.email_claim),
         admin_roles,
+        admin_permissions,
     };
 
     let cookie_names = env_opt("CMS_JWT_COOKIE_NAMES")

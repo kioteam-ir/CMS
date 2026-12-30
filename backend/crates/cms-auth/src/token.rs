@@ -38,6 +38,8 @@ fn extract_bearer_token(headers: &HeaderMap) -> CoreResult<Option<&str>> {
     Ok(Some(token))
 }
 
+/// Parses `Cookie` headers at the byte level so an unrelated non-UTF-8 host
+/// cookie never drops a valid JWT cookie in the same header.
 fn extract_cookie_token(headers: &HeaderMap, cookie_names: &[String]) -> Option<String> {
     if cookie_names.is_empty() {
         return None;
@@ -45,15 +47,19 @@ fn extract_cookie_token(headers: &HeaderMap, cookie_names: &[String]) -> Option<
 
     let mut pairs: Vec<(&str, &str)> = Vec::new();
     for header_value in headers.get_all(COOKIE) {
-        let Ok(raw) = header_value.to_str() else {
-            continue;
-        };
-        for segment in raw.split(';') {
-            let Some((name, value)) = segment.split_once('=') else {
+        for segment in header_value.as_bytes().split(|b| *b == b';') {
+            let Some(eq_idx) = segment.iter().position(|b| *b == b'=') else {
                 continue;
             };
-            let name = name.trim();
-            let value = strip_optional_quotes(value.trim());
+            let Ok(name_raw) = std::str::from_utf8(&segment[..eq_idx]) else {
+                continue;
+            };
+            let Ok(val_raw) = std::str::from_utf8(&segment[eq_idx + 1..]) else {
+                continue;
+            };
+
+            let name = name_raw.trim();
+            let value = strip_optional_quotes(val_raw.trim());
             if !name.is_empty() && !value.is_empty() {
                 pairs.push((name, value));
             }
@@ -125,6 +131,17 @@ mod tests {
 
         let fallback = extract_request_token(&headers, &cookies(&["access_token"])).unwrap();
         assert_eq!(fallback.as_deref(), Some("tok.a.b"));
+    }
+
+    #[test]
+    fn ignores_unrelated_non_utf8_cookie_in_same_header() {
+        let mut headers = HeaderMap::new();
+        let raw =
+            HeaderValue::from_bytes(b"legacy=\xff\xfe; access_token=valid.jwt.token").unwrap();
+        headers.insert(COOKIE, raw);
+
+        let token = extract_request_token(&headers, &cookies(&["access_token"])).unwrap();
+        assert_eq!(token.as_deref(), Some("valid.jwt.token"));
     }
 
     #[test]

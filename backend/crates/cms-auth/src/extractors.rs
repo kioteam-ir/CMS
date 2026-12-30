@@ -79,15 +79,22 @@ impl AuthContext {
     }
 }
 
+/// Request-extension wrapper storing an already-verified actor from surface
+/// middleware so downstream extractors never verify the same JWT twice.
+#[derive(Debug, Clone)]
+struct VerifiedActor(Actor);
+
 /// Axum middleware protecting the entire `blog/admin` route surface against
-/// unauthenticated (401) and non-privileged (403) requests.
+/// unauthenticated (401) and non-privileged (403) requests, caching the
+/// verified `Actor` in request extensions for downstream extractors.
 pub async fn require_admin_surface_middleware(
     State(auth): State<AuthContext>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, CoreError> {
     let actor = auth.resolve_required_actor(request.headers()).await?;
     require_admin_surface(&actor)?;
+    request.extensions_mut().insert(VerifiedActor(actor));
     Ok(next.run(request).await)
 }
 
@@ -103,6 +110,9 @@ where
     type Rejection = CoreError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(cached) = parts.extensions.get::<VerifiedActor>() {
+            return Ok(Self(cached.0.clone()));
+        }
         let auth = AuthContext::from_ref(state);
         let actor = auth.resolve_required_actor(&parts.headers).await?;
         Ok(Self(actor))
@@ -123,6 +133,9 @@ where
     type Rejection = CoreError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(cached) = parts.extensions.get::<VerifiedActor>() {
+            return Ok(Self(Some(cached.0.clone())));
+        }
         let auth = AuthContext::from_ref(state);
         let actor = auth.resolve_optional_actor(&parts.headers).await?;
         Ok(Self(actor))

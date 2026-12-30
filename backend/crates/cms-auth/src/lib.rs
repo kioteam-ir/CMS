@@ -9,8 +9,10 @@ pub mod verifier;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils;
 
-pub use config::{ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial, default_cookie_names};
-pub use debug::DebugAuthConfig;
+pub use config::{
+    ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial, default_cookie_names, has_admin_role,
+};
+pub use debug::{ALL_DEBUG_HEADERS, DebugAuthConfig};
 pub use extractors::{
     AuthContext, AuthenticatedUser, OptionalUser, RequireAdmin, RequireAdminSurface,
     require_admin_surface_middleware,

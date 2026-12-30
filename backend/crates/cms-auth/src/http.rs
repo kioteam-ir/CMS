@@ -176,4 +176,54 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
+
+    #[tokio::test]
+    async fn admin_surface_middleware_caches_actor_without_double_jwt_verification() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use async_trait::async_trait;
+        use cms_core::{CoreResult, ExternalUserId};
+
+        struct CountingVerifier {
+            calls: AtomicUsize,
+        }
+
+        #[async_trait]
+        impl crate::TokenVerifier for CountingVerifier {
+            async fn verify(&self, _token: &str) -> CoreResult<Actor> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Actor {
+                    user_id: ExternalUserId::new("adm-counted").unwrap(),
+                    roles: vec!["admin".into()],
+                    permissions: Vec::new(),
+                    is_admin: true,
+                    display_name: None,
+                    email: None,
+                })
+            }
+        }
+
+        let verifier = Arc::new(CountingVerifier {
+            calls: AtomicUsize::new(0),
+        });
+        let auth = AuthContext::new(verifier.clone());
+        let app = admin_router(auth.clone()).layer(axum::middleware::from_fn_with_state(
+            auth,
+            require_admin_surface_middleware,
+        ));
+
+        let (status, body) = call(
+            app,
+            Request::builder()
+                .uri("/auth/me")
+                .header(header::AUTHORIZATION, "Bearer any-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["actor"]["user_id"], "adm-counted");
+        assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
+    }
 }
