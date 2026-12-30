@@ -17,7 +17,10 @@ pub use extractors::{
     AuthContext, AuthenticatedUser, OptionalUser, RequireAdmin, RequireAdminSurface,
     require_admin_surface_middleware,
 };
-pub use http::{AuthIdentityResponse, admin_router, front_router};
+pub use http::{
+    AdminAuthApiDoc, AuthIdentityResponse, FrontAuthApiDoc, SECURITY_BEARER, SECURITY_COOKIE,
+    admin_router, front_router,
+};
 pub use policy::{
     require_admin, require_admin_surface, require_owner_or_permission, require_permission,
 };

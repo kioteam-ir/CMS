@@ -1,16 +1,30 @@
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use cms_core::Actor;
+use cms_core::{Actor, ErrorResponse};
 use serde::Serialize;
+use utoipa::{OpenApi, ToSchema};
 
 use crate::{AuthContext, AuthenticatedUser, RequireAdminSurface};
 
-#[derive(Debug, Serialize)]
+/// OpenAPI security scheme identifier for `Authorization: Bearer <jwt>`.
+pub const SECURITY_BEARER: &str = "bearer_auth";
+/// OpenAPI security scheme identifier for host JWT cookies.
+pub const SECURITY_COOKIE: &str = "cookie_auth";
+
+#[derive(Debug, Serialize, ToSchema)]
 pub struct AuthIdentityResponse {
     pub actor: Actor,
     pub debug_bypass: bool,
 }
+
+#[derive(OpenApi)]
+#[openapi(paths(front_me), components(schemas(AuthIdentityResponse)))]
+pub struct FrontAuthApiDoc;
+
+#[derive(OpenApi)]
+#[openapi(paths(admin_me), components(schemas(AuthIdentityResponse)))]
+pub struct AdminAuthApiDoc;
 
 /// Front-surface auth endpoints mounted under `blog/front`.
 pub fn front_router(auth: AuthContext) -> Router {
@@ -26,6 +40,17 @@ pub fn admin_router(auth: AuthContext) -> Router {
         .with_state(auth)
 }
 
+/// Inspect the currently authenticated actor on the front surface.
+#[utoipa::path(
+    get,
+    path = "/auth/me",
+    tag = "Front / Auth",
+    security(("bearer_auth" = []), ("cookie_auth" = [])),
+    responses(
+        (status = 200, description = "Authenticated actor identity", body = AuthIdentityResponse),
+        (status = 401, description = "Missing or invalid JWT", body = ErrorResponse)
+    )
+)]
 async fn front_me(
     State(auth): State<AuthContext>,
     AuthenticatedUser(actor): AuthenticatedUser,
@@ -36,6 +61,18 @@ async fn front_me(
     })
 }
 
+/// Inspect the currently authenticated admin/editor actor on the admin surface.
+#[utoipa::path(
+    get,
+    path = "/auth/me",
+    tag = "Admin / Auth",
+    security(("bearer_auth" = []), ("cookie_auth" = [])),
+    responses(
+        (status = 200, description = "Authorized admin-surface actor identity", body = AuthIdentityResponse),
+        (status = 401, description = "Missing or invalid JWT", body = ErrorResponse),
+        (status = 403, description = "Insufficient privileges for admin surface", body = ErrorResponse)
+    )
+)]
 async fn admin_me(
     State(auth): State<AuthContext>,
     RequireAdminSurface(actor): RequireAdminSurface,

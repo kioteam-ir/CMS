@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::CoreError;
@@ -10,8 +11,9 @@ use crate::CoreError;
 ///
 /// Kept as a string rather than a UUID so the CMS integrates cleanly with host
 /// applications using integer IDs, UUIDs, ULIDs, or provider-prefixed subjects.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(transparent)]
+#[schema(example = "user-42")]
 pub struct ExternalUserId(String);
 
 impl ExternalUserId {
@@ -37,7 +39,7 @@ impl fmt::Display for ExternalUserId {
 }
 
 /// Strongly typed identifier for a blog post.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(transparent)]
 pub struct PostId(Uuid);
 
@@ -78,7 +80,7 @@ impl FromStr for PostId {
 }
 
 /// Strongly typed identifier for a comment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(transparent)]
 pub struct CommentId(Uuid);
 
