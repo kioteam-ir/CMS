@@ -485,4 +485,93 @@ async fn debug_auth_bypass_skips_cookie_and_jwt_and_allows_dev_overrides() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(likes["liked_by_me"], false);
+
+    // OpenAPI info description warns when Debug Auth Bypass is active
+    let (status, spec) =
+        send_request(&app, Method::GET, "/blog/docs/openapi.json", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let description = spec["info"]["description"].as_str().unwrap();
+    assert!(description.contains("CMS_DEBUG_SKIP_AUTH=true"));
+}
+
+#[tokio::test]
+async fn swagger_ui_and_openapi_spec_reflect_base_url_and_security_schemes() {
+    let db = Arc::new(InMemoryDatabase::default());
+    let verifier: Arc<dyn TokenVerifier> =
+        Arc::new(JwtTokenVerifier::new(JwtConfig::hs256(TEST_SECRET)).unwrap());
+    let auth = AuthContext::with_cookie_names(verifier, vec!["host_jwt".into()]);
+    let modules = AppModules::in_memory(db, auth);
+    let base_url = BaseUrl::parse("https://shop.example.com/api").unwrap();
+    let app = build_router(modules, &RouterOptions::new(base_url)).unwrap();
+
+    // Swagger UI HTML is served under `{base_url}/blog/docs/`
+    let ui_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/blog/docs/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_response.status(), StatusCode::OK);
+    let html_bytes = ui_response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(html_bytes.to_vec()).unwrap();
+    assert!(html.to_ascii_lowercase().contains("swagger"));
+
+    // OpenAPI 3 JSON schema contains dynamically prefixed paths and both security schemes
+    let (status, spec) =
+        send_request(&app, Method::GET, "/api/blog/docs/openapi.json", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(spec["openapi"].as_str().unwrap().starts_with("3."));
+
+    let paths = spec["paths"].as_object().unwrap();
+    for expected in [
+        "/api/blog/front/auth/me",
+        "/api/blog/front/posts",
+        "/api/blog/front/posts/slug/{slug}",
+        "/api/blog/front/posts/{post_id}",
+        "/api/blog/front/posts/{post_id}/comments",
+        "/api/blog/front/posts/{post_id}/likes",
+        "/api/blog/front/authors/{user_id}",
+        "/api/blog/front/authors/me",
+        "/api/blog/admin/auth/me",
+        "/api/blog/admin/posts",
+        "/api/blog/admin/posts/{post_id}",
+        "/api/blog/admin/authors/{user_id}",
+        "/api/blog/admin/comments/{comment_id}",
+        "/health/live",
+        "/health/ready",
+    ] {
+        assert!(
+            paths.contains_key(expected),
+            "missing expected OpenAPI path: {expected}"
+        );
+    }
+
+    let schemes = &spec["components"]["securitySchemes"];
+    assert_eq!(schemes["bearer_auth"]["type"], "http");
+    assert_eq!(schemes["bearer_auth"]["scheme"], "bearer");
+    assert_eq!(schemes["cookie_auth"]["type"], "apiKey");
+    assert_eq!(schemes["cookie_auth"]["in"], "cookie");
+    assert_eq!(schemes["cookie_auth"]["name"], "host_jwt");
+}
+
+#[tokio::test]
+async fn swagger_ui_returns_404_when_disabled() {
+    let db = Arc::new(InMemoryDatabase::default());
+    let verifier: Arc<dyn TokenVerifier> =
+        Arc::new(JwtTokenVerifier::new(JwtConfig::hs256(TEST_SECRET)).unwrap());
+    let modules = AppModules::in_memory(db, AuthContext::new(verifier));
+    let mut options = RouterOptions::new(BaseUrl::parse("").unwrap());
+    options.docs_enabled = false;
+    let app = build_router(modules, &options).unwrap();
+
+    let (status, _) = send_request(&app, Method::GET, "/blog/docs/openapi.json", &[], None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = send_request(&app, Method::GET, "/blog/docs/", &[], None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
