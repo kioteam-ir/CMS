@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "apps/server",
+    "crates/cms-core",
+    "crates/cms-db",
+    "crates/cms-auth",
+    "crates/cms-authors",
+    "crates/cms-blog",
+    "crates/cms-engagement",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+
+[workspace.dependencies]
+# Internal workspace crates
+cms-core = { path = "crates/cms-core" }
+cms-db = { path = "crates/cms-db" }
+cms-auth = { path = "crates/cms-auth" }
+cms-authors = { path = "crates/cms-authors" }
+cms-blog = { path = "crates/cms-blog" }
+cms-engagement = { path = "crates/cms-engagement" }
+
+# Async & HTTP
+async-trait = "0.1"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "request-id"] }
+
+# Auth & Serialization
+chrono = { version = "0.4", features = ["serde"] }
+jsonwebtoken = "9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Errors & Observability
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Testing
+http-body-util = "0.1"
