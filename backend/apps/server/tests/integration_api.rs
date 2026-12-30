@@ -7,7 +7,7 @@ use cms_auth::debug::{HEADER_DEBUG_ANONYMOUS, HEADER_DEBUG_ROLES, HEADER_DEBUG_U
 use cms_auth::test_utils::{exp_in_future, sign_hs256};
 use cms_auth::{AuthContext, DebugAuthConfig, JwtConfig, JwtTokenVerifier, TokenVerifier};
 use cms_db::InMemoryDatabase;
-use cms_server::{AppModules, BaseUrl, build_router};
+use cms_server::{AppModules, BaseUrl, RouterOptions, build_router};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -20,7 +20,7 @@ fn test_app() -> Router {
         Arc::new(JwtTokenVerifier::new(JwtConfig::hs256(TEST_SECRET)).unwrap());
     let modules = AppModules::in_memory(db, AuthContext::new(verifier));
     let base_url = BaseUrl::parse("").unwrap();
-    build_router(modules, &base_url, &["*".to_owned()]).unwrap()
+    build_router(modules, &RouterOptions::new(base_url)).unwrap()
 }
 
 fn admin_token(user_id: &str) -> String {
@@ -294,7 +294,15 @@ async fn custom_base_url_mounts_surfaces_and_accepts_cookie_jwt_with_is_admin() 
     let auth = AuthContext::with_cookie_names(verifier, vec!["host_jwt".into()]);
     let modules = AppModules::in_memory(db, auth);
     let base_url = BaseUrl::parse("https://shop.example.com/api").unwrap();
-    let app = build_router(modules, &base_url, &["https://shop.example.com".to_owned()]).unwrap();
+    let app = build_router(
+        modules,
+        &RouterOptions {
+            base_url,
+            cors_origins: vec!["https://shop.example.com".to_owned()],
+            docs_enabled: true,
+        },
+    )
+    .unwrap();
 
     let cookie_admin = sign_hs256(
         TEST_SECRET,
@@ -407,7 +415,7 @@ async fn debug_auth_bypass_skips_cookie_and_jwt_and_allows_dev_overrides() {
     let auth = AuthContext::debug_bypass(DebugAuthConfig::default());
     let modules = AppModules::in_memory(db, auth);
     let base_url = BaseUrl::parse("").unwrap();
-    let app = build_router(modules, &base_url, &["*".to_owned()]).unwrap();
+    let app = build_router(modules, &RouterOptions::new(base_url)).unwrap();
 
     // Works without JWT or valid cookie (even with garbage cookie present)
     let (status, created) = send_request(

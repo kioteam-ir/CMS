@@ -86,6 +86,16 @@ impl BaseUrl {
     pub fn front_prefix(&self) -> String {
         format!("{}/blog/front", self.mount_prefix)
     }
+
+    /// Relative mount path for Swagger UI (`.../blog/docs`).
+    pub fn docs_path(&self) -> String {
+        format!("{}/blog/docs", self.mount_prefix)
+    }
+
+    /// Relative mount path for the raw OpenAPI 3 JSON schema (`.../blog/docs/openapi.json`).
+    pub fn openapi_json_path(&self) -> String {
+        format!("{}/blog/docs/openapi.json", self.mount_prefix)
+    }
 }
 
 fn normalize_mount_path(raw: &str) -> CoreResult<String> {

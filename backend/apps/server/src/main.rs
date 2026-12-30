@@ -63,6 +63,8 @@ async fn main() {
         base_origin = ?config.base_url.origin(),
         front_prefix = %config.base_url.front_prefix(),
         admin_prefix = %config.base_url.admin_prefix(),
+        docs_enabled = config.docs_enabled,
+        swagger_ui = %if config.docs_enabled { config.base_url.docs_path() } else { "disabled".to_owned() },
         "CMS backend server listening"
     );
 

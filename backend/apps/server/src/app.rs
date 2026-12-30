@@ -17,7 +17,7 @@ use cms_engagement::{
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
-use crate::{AuthConfig, BaseUrl, ServerConfig, health};
+use crate::{AuthConfig, BaseUrl, ServerConfig, health, openapi};
 
 /// Registry of all feature modules composed into the CMS backend.
 pub fn registered_modules() -> Vec<ModuleInfo> {
@@ -85,6 +85,24 @@ impl AppModules {
     }
 }
 
+/// HTTP mounting options controlling Base URL, CORS, and Swagger UI exposure.
+#[derive(Debug, Clone)]
+pub struct RouterOptions {
+    pub base_url: BaseUrl,
+    pub cors_origins: Vec<String>,
+    pub docs_enabled: bool,
+}
+
+impl RouterOptions {
+    pub fn new(base_url: BaseUrl) -> Self {
+        Self {
+            base_url,
+            cors_origins: vec!["*".to_owned()],
+            docs_enabled: true,
+        }
+    }
+}
+
 /// Builds the full HTTP application router from environment configuration.
 pub fn build_router_from_config(config: &ServerConfig) -> CoreResult<Router> {
     let db: Arc<dyn DatabaseHandle> = match config.database.engine {
@@ -106,17 +124,20 @@ pub fn build_router_from_config(config: &ServerConfig) -> CoreResult<Router> {
     };
     let modules = AppModules::in_memory(db, auth);
 
-    build_router(modules, &config.base_url, &config.cors_origins)
+    build_router(
+        modules,
+        &RouterOptions {
+            base_url: config.base_url.clone(),
+            cors_origins: config.cors_origins.clone(),
+            docs_enabled: config.docs_enabled,
+        },
+    )
 }
 
 /// Mounts all module routers across the `blog/front` and `blog/admin` surfaces
 /// under the host-configured `BaseUrl`, attaching the admin surface auth guard,
-/// health probes, CORS, and request tracing.
-pub fn build_router(
-    modules: AppModules,
-    base_url: &BaseUrl,
-    cors_origins: &[String],
-) -> CoreResult<Router> {
+/// optional Swagger UI, health probes, CORS, and request tracing.
+pub fn build_router(modules: AppModules, options: &RouterOptions) -> CoreResult<Router> {
     let debug_bypass = modules.auth.is_debug_bypass();
 
     let front_surface = Router::new()
@@ -143,16 +164,20 @@ pub fn build_router(
             modules.auth.clone(),
         ))
         .layer(axum::middleware::from_fn_with_state(
-            modules.auth,
+            modules.auth.clone(),
             require_admin_surface_middleware,
         ));
 
-    let root = Router::new()
+    let mut root = Router::new()
         .merge(health::router(modules.db))
-        .nest(&base_url.front_prefix(), front_surface)
-        .nest(&base_url.admin_prefix(), admin_surface);
+        .nest(&options.base_url.front_prefix(), front_surface)
+        .nest(&options.base_url.admin_prefix(), admin_surface);
 
-    let cors = build_cors_layer(cors_origins, debug_bypass)?;
+    if options.docs_enabled {
+        root = root.merge(openapi::swagger_ui_router(&options.base_url, &modules.auth));
+    }
+
+    let cors = build_cors_layer(&options.cors_origins, debug_bypass)?;
     Ok(root.layer(cors).layer(TraceLayer::new_for_http()))
 }
 

@@ -30,6 +30,7 @@ pub struct ServerConfig {
     pub bind_addr: SocketAddr,
     pub base_url: BaseUrl,
     pub cors_origins: Vec<String>,
+    pub docs_enabled: bool,
     pub database: DatabaseConfig,
     pub auth: AuthConfig,
 }
@@ -51,6 +52,7 @@ impl ServerConfig {
             },
         };
 
+        let docs_enabled = parse_bool_env("CMS_DOCS_ENABLED", true)?;
         let database = load_database_config()?;
         let auth = load_auth_config()?;
 
@@ -58,6 +60,7 @@ impl ServerConfig {
             bind_addr,
             base_url,
             cors_origins,
+            docs_enabled,
             database,
             auth,
         })

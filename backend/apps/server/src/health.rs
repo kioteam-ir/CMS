@@ -6,17 +6,24 @@ use axum::routing::get;
 use axum::{Json, Router};
 use cms_db::{DatabaseEngine, DatabaseHandle};
 use serde::Serialize;
+use utoipa::{OpenApi, ToSchema};
 
 #[derive(Clone)]
 struct HealthState {
     db: Arc<dyn DatabaseHandle>,
 }
 
-#[derive(Debug, Serialize)]
-struct HealthBody {
-    status: &'static str,
-    database_engine: DatabaseEngine,
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthBody {
+    #[schema(example = "ok")]
+    pub status: &'static str,
+    #[schema(value_type = String, example = "postgres")]
+    pub database_engine: DatabaseEngine,
 }
+
+#[derive(OpenApi)]
+#[openapi(paths(liveness, readiness), components(schemas(HealthBody)))]
+pub struct HealthApiDoc;
 
 /// Liveness and readiness probes for Docker / Kubernetes host integration.
 pub fn router(db: Arc<dyn DatabaseHandle>) -> Router {
@@ -26,6 +33,15 @@ pub fn router(db: Arc<dyn DatabaseHandle>) -> Router {
         .with_state(HealthState { db })
 }
 
+/// Process liveness probe for container orchestrators.
+#[utoipa::path(
+    get,
+    path = "/health/live",
+    tag = "System / Health",
+    responses(
+        (status = 200, description = "Server process is alive", body = HealthBody)
+    )
+)]
 async fn liveness(State(state): State<HealthState>) -> (StatusCode, Json<HealthBody>) {
     (
         StatusCode::OK,
@@ -36,6 +52,16 @@ async fn liveness(State(state): State<HealthState>) -> (StatusCode, Json<HealthB
     )
 }
 
+/// Readiness probe checking connectivity to the host application's database.
+#[utoipa::path(
+    get,
+    path = "/health/ready",
+    tag = "System / Health",
+    responses(
+        (status = 200, description = "Connected to host database", body = HealthBody),
+        (status = 503, description = "Host database check failed", body = HealthBody)
+    )
+)]
 async fn readiness(State(state): State<HealthState>) -> (StatusCode, Json<HealthBody>) {
     match state.db.health_check().await {
         Ok(()) => (

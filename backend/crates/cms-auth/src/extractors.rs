@@ -53,6 +53,13 @@ impl AuthContext {
         matches!(self.strategy, AuthStrategy::DebugBypass(_))
     }
 
+    pub fn cookie_names(&self) -> &[String] {
+        match &self.strategy {
+            AuthStrategy::Jwt { cookie_names, .. } => cookie_names,
+            AuthStrategy::DebugBypass(_) => &[],
+        }
+    }
+
     pub async fn resolve_optional_actor(&self, headers: &HeaderMap) -> CoreResult<Option<Actor>> {
         match &self.strategy {
             AuthStrategy::Jwt {
