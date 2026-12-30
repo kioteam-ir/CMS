@@ -156,10 +156,12 @@ dependencies = [
  "async-trait",
  "axum",
  "cms-core",
+ "http-body-util",
  "jsonwebtoken",
  "serde",
  "serde_json",
  "tokio",
+ "tower",
 ]
 
 [[package]]
