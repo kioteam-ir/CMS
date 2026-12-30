@@ -5,10 +5,37 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use cms_auth::{AuthContext, RequireAdminSurface};
-use cms_core::{CoreResult, ExternalUserId, PageRequest, PageResponse, PostId};
+use cms_core::{CoreResult, ErrorResponse, ExternalUserId, PageRequest, PageResponse, PostId};
 use serde::Deserialize;
+use utoipa::OpenApi;
 
-use crate::{BlogService, CreatePostInput, PostFilter, PostStatus, PostView, UpdatePostInput};
+use crate::{
+    BlogService, CreatePostInput, Post, PostFilter, PostStatus, PostView, UpdatePostInput,
+};
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        list_published_posts,
+        get_published_post_by_slug,
+        get_published_post_by_id
+    ),
+    components(schemas(Post, PostStatus, PostView))
+)]
+pub struct FrontBlogApiDoc;
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        list_admin_posts,
+        create_post,
+        get_admin_post,
+        update_post,
+        delete_post
+    ),
+    components(schemas(Post, PostStatus, PostView, CreatePostInput, UpdatePostInput))
+)]
+pub struct AdminBlogApiDoc;
 
 #[derive(Clone)]
 struct BlogHttpState {
@@ -54,6 +81,16 @@ pub fn admin_router(service: Arc<BlogService>, auth: AuthContext) -> Router {
         .with_state(state)
 }
 
+/// List published blog posts (paginated) enriched with author metadata.
+#[utoipa::path(
+    get,
+    path = "/posts",
+    tag = "Front / Posts",
+    params(PageRequest),
+    responses(
+        (status = 200, description = "Paginated published posts", body = PageResponse<PostView>)
+    )
+)]
 async fn list_published_posts(
     State(service): State<Arc<BlogService>>,
     Query(page): Query<PageRequest>,
@@ -62,6 +99,17 @@ async fn list_published_posts(
     Ok(Json(response))
 }
 
+/// Get a single published blog post by UUID.
+#[utoipa::path(
+    get,
+    path = "/posts/{post_id}",
+    tag = "Front / Posts",
+    params(("post_id" = PostId, Path, description = "Blog post UUID")),
+    responses(
+        (status = 200, description = "Published post with author info", body = PostView),
+        (status = 404, description = "Post not found or not published", body = ErrorResponse)
+    )
+)]
 async fn get_published_post_by_id(
     State(service): State<Arc<BlogService>>,
     Path(post_id): Path<PostId>,
@@ -70,6 +118,17 @@ async fn get_published_post_by_id(
     Ok(Json(post))
 }
 
+/// Get a single published blog post by URL slug.
+#[utoipa::path(
+    get,
+    path = "/posts/slug/{slug}",
+    tag = "Front / Posts",
+    params(("slug" = String, Path, description = "Post URL slug")),
+    responses(
+        (status = 200, description = "Published post with author info", body = PostView),
+        (status = 404, description = "Post not found or not published", body = ErrorResponse)
+    )
+)]
 async fn get_published_post_by_slug(
     State(service): State<Arc<BlogService>>,
     Path(slug): Path<String>,
@@ -78,6 +137,23 @@ async fn get_published_post_by_slug(
     Ok(Json(post))
 }
 
+/// List blog posts across all statuses (draft, published, archived) for admins/editors.
+#[utoipa::path(
+    get,
+    path = "/posts",
+    tag = "Admin / Posts",
+    security(("bearer_auth" = []), ("cookie_auth" = [])),
+    params(
+        ("status" = Option<PostStatus>, Query, description = "Optional post status filter"),
+        ("author_id" = Option<String>, Query, description = "Optional host author user ID filter"),
+        PageRequest
+    ),
+    responses(
+        (status = 200, description = "Paginated posts", body = PageResponse<PostView>),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse)
+    )
+)]
 async fn list_admin_posts(
     State(state): State<BlogHttpState>,
     RequireAdminSurface(actor): RequireAdminSurface,
@@ -91,6 +167,20 @@ async fn list_admin_posts(
     Ok(Json(response))
 }
 
+/// Inspect any blog post (including drafts and archived posts) by UUID.
+#[utoipa::path(
+    get,
+    path = "/posts/{post_id}",
+    tag = "Admin / Posts",
+    security(("bearer_auth" = []), ("cookie_auth" = [])),
+    params(("post_id" = PostId, Path, description = "Blog post UUID")),
+    responses(
+        (status = 200, description = "Post details", body = PostView),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 404, description = "Post not found", body = ErrorResponse)
+    )
+)]
 async fn get_admin_post(
     State(state): State<BlogHttpState>,
     RequireAdminSurface(actor): RequireAdminSurface,
@@ -100,6 +190,21 @@ async fn get_admin_post(
     Ok(Json(post))
 }
 
+/// Create a new blog post (defaults to draft unless `status: "published"` is permitted).
+#[utoipa::path(
+    post,
+    path = "/posts",
+    tag = "Admin / Posts",
+    security(("bearer_auth" = []), ("cookie_auth" = [])),
+    request_body = CreatePostInput,
+    responses(
+        (status = 201, description = "Created blog post", body = PostView),
+        (status = 400, description = "Validation error", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 409, description = "Slug already exists", body = ErrorResponse)
+    )
+)]
 async fn create_post(
     State(state): State<BlogHttpState>,
     RequireAdminSurface(actor): RequireAdminSurface,
@@ -109,6 +214,23 @@ async fn create_post(
     Ok((StatusCode::CREATED, Json(post)))
 }
 
+/// Edit an existing blog post or transition its publication status.
+#[utoipa::path(
+    patch,
+    path = "/posts/{post_id}",
+    tag = "Admin / Posts",
+    security(("bearer_auth" = []), ("cookie_auth" = [])),
+    params(("post_id" = PostId, Path, description = "Blog post UUID")),
+    request_body = UpdatePostInput,
+    responses(
+        (status = 200, description = "Updated blog post", body = PostView),
+        (status = 400, description = "Validation error", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 404, description = "Post not found", body = ErrorResponse),
+        (status = 409, description = "Slug already exists", body = ErrorResponse)
+    )
+)]
 async fn update_post(
     State(state): State<BlogHttpState>,
     RequireAdminSurface(actor): RequireAdminSurface,
@@ -119,6 +241,20 @@ async fn update_post(
     Ok(Json(post))
 }
 
+/// Delete a blog post permanently.
+#[utoipa::path(
+    delete,
+    path = "/posts/{post_id}",
+    tag = "Admin / Posts",
+    security(("bearer_auth" = []), ("cookie_auth" = [])),
+    params(("post_id" = PostId, Path, description = "Blog post UUID")),
+    responses(
+        (status = 204, description = "Post deleted"),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 404, description = "Post not found", body = ErrorResponse)
+    )
+)]
 async fn delete_post(
     State(state): State<BlogHttpState>,
     RequireAdminSurface(actor): RequireAdminSurface,

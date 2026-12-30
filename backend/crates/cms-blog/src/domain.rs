@@ -1,11 +1,12 @@
 use chrono::{DateTime, Utc};
 use cms_core::{AuthorSummary, CoreError, CoreResult, ExternalUserId, PostId};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 const MAX_TITLE_LEN: usize = 200;
 const MAX_SLUG_LEN: usize = 160;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PostStatus {
     Draft,
@@ -13,7 +14,7 @@ pub enum PostStatus {
     Archived,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Post {
     pub id: PostId,
     pub slug: String,
@@ -28,14 +29,14 @@ pub struct Post {
 }
 
 /// Public or admin representation of a post enriched with author display metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct PostView {
     #[serde(flatten)]
     pub post: Post,
     pub author: Option<AuthorSummary>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreatePostInput {
     pub title: String,
     #[serde(default)]
@@ -47,7 +48,7 @@ pub struct CreatePostInput {
     pub status: Option<PostStatus>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct UpdatePostInput {
     #[serde(default)]
     pub title: Option<String>,
