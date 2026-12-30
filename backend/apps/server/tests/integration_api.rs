@@ -3,8 +3,9 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
+use cms_auth::debug::{HEADER_DEBUG_ANONYMOUS, HEADER_DEBUG_ROLES, HEADER_DEBUG_USER_ID};
 use cms_auth::test_utils::{exp_in_future, sign_hs256};
-use cms_auth::{AuthContext, JwtConfig, JwtTokenVerifier, TokenVerifier};
+use cms_auth::{AuthContext, DebugAuthConfig, JwtConfig, JwtTokenVerifier, TokenVerifier};
 use cms_db::InMemoryDatabase;
 use cms_server::{AppModules, BaseUrl, build_router};
 use http_body_util::BodyExt;
@@ -46,16 +47,16 @@ fn member_token(user_id: &str) -> String {
     )
 }
 
-async fn send_json(
+async fn send_request(
     app: &Router,
     method: Method,
     uri: &str,
-    bearer: Option<&str>,
+    headers: &[(&str, &str)],
     body: Option<Value>,
 ) -> (StatusCode, Value) {
     let mut builder = Request::builder().method(method).uri(uri);
-    if let Some(token) = bearer {
-        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
     }
 
     let request = match body {
@@ -76,6 +77,22 @@ async fn send_json(
     };
 
     (status, json)
+}
+
+async fn send_json(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    match bearer {
+        Some(token) => {
+            let auth_val = format!("Bearer {token}");
+            send_request(app, method, uri, &[("authorization", &auth_val)], body).await
+        }
+        None => send_request(app, method, uri, &[], body).await,
+    }
 }
 
 #[tokio::test]
@@ -267,4 +284,197 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn custom_base_url_mounts_surfaces_and_accepts_cookie_jwt_with_is_admin() {
+    let db = Arc::new(InMemoryDatabase::default());
+    let verifier: Arc<dyn TokenVerifier> =
+        Arc::new(JwtTokenVerifier::new(JwtConfig::hs256(TEST_SECRET)).unwrap());
+    let auth = AuthContext::with_cookie_names(verifier, vec!["host_jwt".into()]);
+    let modules = AppModules::in_memory(db, auth);
+    let base_url = BaseUrl::parse("https://shop.example.com/api").unwrap();
+    let app = build_router(modules, &base_url, &["https://shop.example.com".to_owned()]).unwrap();
+
+    let cookie_admin = sign_hs256(
+        TEST_SECRET,
+        &json!({
+            "sub": "host-admin-7",
+            "is_admin": true,
+            "exp": exp_in_future(3600),
+        }),
+    );
+    let cookie_header = format!("theme=light; host_jwt={cookie_admin}");
+
+    let (status, me) = send_request(
+        &app,
+        Method::GET,
+        "/api/blog/admin/auth/me",
+        &[("cookie", &cookie_header)],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["actor"]["user_id"], "host-admin-7");
+    assert_eq!(me["actor"]["is_admin"], true);
+
+    let (status, created) = send_request(
+        &app,
+        Method::POST,
+        "/api/blog/admin/posts",
+        &[("cookie", &cookie_header)],
+        Some(json!({
+            "title": "Cookie Auth Post",
+            "body": "Published via cookie JWT",
+            "status": "published"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let slug = created["slug"].as_str().unwrap();
+
+    let (status, public_post) = send_request(
+        &app,
+        Method::GET,
+        &format!("/api/blog/front/posts/slug/{slug}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(public_post["title"], "Cookie Auth Post");
+
+    // Unprefixed path must not match when CMS_BASE_URL has /api prefix
+    let (status, _) = send_request(&app, Method::GET, "/blog/front/posts", &[], None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn scoped_editor_enters_admin_surface_but_respects_action_permissions() {
+    let app = test_app();
+    let editor_jwt = sign_hs256(
+        TEST_SECRET,
+        &json!({
+            "sub": "editor-1",
+            "roles": ["member"],
+            "permissions": ["cms:posts:create"],
+            "exp": exp_in_future(3600),
+        }),
+    );
+
+    // Allowed onto admin surface and allowed to create draft
+    let (status, created) = send_json(
+        &app,
+        Method::POST,
+        "/blog/admin/posts",
+        Some(&editor_jwt),
+        Some(json!({ "title": "Draft By Editor", "body": "Work in progress" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let post_id = created["id"].as_str().unwrap();
+
+    // Forbidden to publish without PostPublish permission
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/blog/admin/posts",
+        Some(&editor_jwt),
+        Some(json!({
+            "title": "Direct Publish",
+            "body": "Should fail",
+            "status": "published"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Forbidden to delete without PostDeleteAny permission
+    let (status, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/blog/admin/posts/{post_id}"),
+        Some(&editor_jwt),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn debug_auth_bypass_skips_cookie_and_jwt_and_allows_dev_overrides() {
+    let db = Arc::new(InMemoryDatabase::default());
+    let auth = AuthContext::debug_bypass(DebugAuthConfig::default());
+    let modules = AppModules::in_memory(db, auth);
+    let base_url = BaseUrl::parse("").unwrap();
+    let app = build_router(modules, &base_url, &["*".to_owned()]).unwrap();
+
+    // Works without JWT or valid cookie (even with garbage cookie present)
+    let (status, created) = send_request(
+        &app,
+        Method::POST,
+        "/blog/admin/posts",
+        &[("cookie", "access_token=broken.jwt.value")],
+        Some(json!({
+            "title": "Debug Bypass Post",
+            "body": "Created without real auth",
+            "status": "published"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["author_id"], "debug-admin");
+    let post_id = created["id"].as_str().unwrap();
+
+    // Override to non-admin member -> 403 on blog/admin, 200 on blog/front/auth/me
+    let (status, _) = send_request(
+        &app,
+        Method::GET,
+        "/blog/admin/auth/me",
+        &[
+            (HEADER_DEBUG_USER_ID, "reader-7"),
+            (HEADER_DEBUG_ROLES, "member"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, front_me) = send_request(
+        &app,
+        Method::GET,
+        "/blog/front/auth/me",
+        &[
+            (HEADER_DEBUG_USER_ID, "reader-7"),
+            (HEADER_DEBUG_ROLES, "member"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(front_me["debug_bypass"], true);
+    assert_eq!(front_me["actor"]["user_id"], "reader-7");
+    assert_eq!(front_me["actor"]["is_admin"], false);
+
+    // Simulate anonymous visitor even in debug mode
+    let (status, _) = send_request(
+        &app,
+        Method::GET,
+        "/blog/front/auth/me",
+        &[(HEADER_DEBUG_ANONYMOUS, "true")],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, likes) = send_request(
+        &app,
+        Method::GET,
+        &format!("/blog/front/posts/{post_id}/likes"),
+        &[(HEADER_DEBUG_ANONYMOUS, "true")],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(likes["liked_by_me"], false);
 }
