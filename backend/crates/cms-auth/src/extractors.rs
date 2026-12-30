@@ -1,29 +1,44 @@
 use std::sync::Arc;
 
 use axum::extract::{FromRef, FromRequestParts};
-use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use cms_core::{Actor, CoreError};
 
-use crate::{TokenVerifier, require_admin};
+use crate::token::extract_request_token;
+use crate::{TokenVerifier, default_cookie_names, require_admin};
 
 /// Shared authentication state injected into Axum routers via `FromRef`.
 #[derive(Clone)]
 pub struct AuthContext {
     verifier: Arc<dyn TokenVerifier>,
+    cookie_names: Vec<String>,
 }
 
 impl AuthContext {
     pub fn new(verifier: Arc<dyn TokenVerifier>) -> Self {
-        Self { verifier }
+        Self {
+            verifier,
+            cookie_names: default_cookie_names(),
+        }
+    }
+
+    pub fn with_cookie_names(verifier: Arc<dyn TokenVerifier>, cookie_names: Vec<String>) -> Self {
+        Self {
+            verifier,
+            cookie_names,
+        }
     }
 
     pub fn verifier(&self) -> &Arc<dyn TokenVerifier> {
         &self.verifier
     }
+
+    pub fn cookie_names(&self) -> &[String] {
+        &self.cookie_names
+    }
 }
 
-/// Extractor requiring a valid `Authorization: Bearer <jwt>` header.
+/// Extractor requiring a valid JWT from `Authorization: Bearer <jwt>` or a configured cookie.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedUser(pub Actor);
 
@@ -36,16 +51,21 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let auth = AuthContext::from_ref(state);
-        let token = extract_bearer_token(parts)?
-            .ok_or_else(|| CoreError::Unauthorized("missing Authorization Bearer token".into()))?;
-        let actor = auth.verifier.verify(token).await?;
+        let token =
+            extract_request_token(&parts.headers, &auth.cookie_names)?.ok_or_else(|| {
+                CoreError::Unauthorized(
+                "missing authentication token (expected Authorization Bearer header or auth cookie)"
+                    .into(),
+            )
+            })?;
+        let actor = auth.verifier.verify(&token).await?;
         Ok(Self(actor))
     }
 }
 
 /// Extractor for public endpoints that optionally personalize behavior when
 /// authenticated (e.g., `liked_by_me`). Fails closed with 401 if an invalid
-/// Authorization header is explicitly provided.
+/// Authorization header or invalid auth cookie is provided.
 #[derive(Debug, Clone)]
 pub struct OptionalUser(pub Option<Actor>);
 
@@ -57,11 +77,11 @@ where
     type Rejection = CoreError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Some(token) = extract_bearer_token(parts)? else {
+        let auth = AuthContext::from_ref(state);
+        let Some(token) = extract_request_token(&parts.headers, &auth.cookie_names)? else {
             return Ok(Self(None));
         };
-        let auth = AuthContext::from_ref(state);
-        let actor = auth.verifier.verify(token).await?;
+        let actor = auth.verifier.verify(&token).await?;
         Ok(Self(Some(actor)))
     }
 }
@@ -82,25 +102,4 @@ where
         require_admin(&actor)?;
         Ok(Self(actor))
     }
-}
-
-fn extract_bearer_token(parts: &Parts) -> Result<Option<&str>, CoreError> {
-    let Some(header_value) = parts.headers.get(AUTHORIZATION) else {
-        return Ok(None);
-    };
-    let raw = header_value
-        .to_str()
-        .map_err(|_| CoreError::Unauthorized("invalid Authorization header encoding".into()))?;
-
-    let mut split = raw.splitn(2, ' ');
-    let scheme = split.next().unwrap_or_default();
-    let token = split.next().map(str::trim).unwrap_or_default();
-
-    if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
-        return Err(CoreError::Unauthorized(
-            "Authorization header must use 'Bearer <token>' format".into(),
-        ));
-    }
-
-    Ok(Some(token))
 }

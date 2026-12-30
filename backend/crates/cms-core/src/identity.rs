@@ -58,6 +58,12 @@ impl Actor {
         self.is_admin || self.permissions.contains(&permission)
     }
 
+    /// Returns true if the actor is allowed to enter the `blog/admin` surface
+    /// (either an administrator or holding at least one explicit CMS permission).
+    pub fn has_admin_surface_access(&self) -> bool {
+        self.is_admin || !self.permissions.is_empty()
+    }
+
     pub fn is_owner_of(&self, owner_id: &ExternalUserId) -> bool {
         &self.user_id == owner_id
     }

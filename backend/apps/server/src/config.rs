@@ -1,7 +1,7 @@
 use std::env;
 use std::net::SocketAddr;
 
-use cms_auth::{ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial};
+use cms_auth::{ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial, default_cookie_names};
 use cms_core::{CoreError, CoreResult};
 use cms_db::{DatabaseConfig, DatabaseEngine, PoolConfig, StorageNamespace};
 
@@ -103,11 +103,17 @@ fn load_jwt_config() -> CoreResult<JwtConfig> {
             "CMS_JWT_PERMISSIONS_CLAIM",
             &default_claims.permissions_claim,
         ),
+        is_admin_claim: env_opt("CMS_JWT_IS_ADMIN_CLAIM").or(default_claims.is_admin_claim),
         display_name_claim: env_opt("CMS_JWT_DISPLAY_NAME_CLAIM")
             .or(default_claims.display_name_claim),
         email_claim: env_opt("CMS_JWT_EMAIL_CLAIM").or(default_claims.email_claim),
         admin_roles,
     };
+
+    let cookie_names = env_opt("CMS_JWT_COOKIE_NAMES")
+        .or_else(|| env_opt("CMS_JWT_COOKIE_NAME"))
+        .map(|raw| parse_csv(&raw))
+        .unwrap_or_else(default_cookie_names);
 
     Ok(JwtConfig {
         algorithm,
@@ -115,6 +121,7 @@ fn load_jwt_config() -> CoreResult<JwtConfig> {
         issuer: env_opt("CMS_JWT_ISSUER"),
         audience: env_opt("CMS_JWT_AUDIENCE"),
         leeway_secs: parse_u64_env("CMS_JWT_LEEWAY_SECS", 60)?,
+        cookie_names,
         claims,
     })
 }

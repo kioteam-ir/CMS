@@ -62,6 +62,7 @@ pub struct ClaimMapping {
     pub user_id_claim: String,
     pub roles_claim: String,
     pub permissions_claim: String,
+    pub is_admin_claim: Option<String>,
     pub display_name_claim: Option<String>,
     pub email_claim: Option<String>,
     pub admin_roles: Vec<String>,
@@ -73,6 +74,7 @@ impl Default for ClaimMapping {
             user_id_claim: "sub".to_owned(),
             roles_claim: "roles".to_owned(),
             permissions_claim: "permissions".to_owned(),
+            is_admin_claim: Some("is_admin".to_owned()),
             display_name_claim: Some("name".to_owned()),
             email_claim: Some("email".to_owned()),
             admin_roles: vec![
@@ -92,6 +94,8 @@ pub struct JwtConfig {
     pub issuer: Option<String>,
     pub audience: Option<String>,
     pub leeway_secs: u64,
+    /// Cookie names checked (in priority order) when no `Authorization: Bearer` header is sent.
+    pub cookie_names: Vec<String>,
     pub claims: ClaimMapping,
 }
 
@@ -103,7 +107,12 @@ impl JwtConfig {
             issuer: None,
             audience: None,
             leeway_secs: 60,
+            cookie_names: default_cookie_names(),
             claims: ClaimMapping::default(),
         }
     }
+}
+
+pub fn default_cookie_names() -> Vec<String> {
+    vec!["access_token".to_owned()]
 }

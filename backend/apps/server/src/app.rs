@@ -48,14 +48,12 @@ impl PostExistenceChecker for BlogPostExistenceBridge {
 }
 
 impl AppModules {
-    /// Wires all CMS modules with in-memory repositories and the given JWT verifier.
+    /// Wires all CMS modules with in-memory repositories and the given auth context.
     ///
     /// When a concrete SQL driver adapter (PostgreSQL / MySQL / SQLite) is added
     /// in `cms-db`, a sibling constructor wires the SQL repository implementations
     /// while leaving every domain module and HTTP handler untouched.
-    pub fn in_memory(db: Arc<dyn DatabaseHandle>, verifier: Arc<dyn TokenVerifier>) -> Self {
-        let auth = AuthContext::new(verifier);
-
+    pub fn in_memory(db: Arc<dyn DatabaseHandle>, auth: AuthContext) -> Self {
         let author_repo = Arc::new(InMemoryAuthorRepository::new());
         let authors = Arc::new(AuthorService::new(author_repo));
         let author_lookup: Arc<dyn AuthorLookup> = authors.clone();
@@ -96,7 +94,8 @@ pub fn build_router_from_config(config: &ServerConfig) -> CoreResult<Router> {
     };
 
     let verifier: Arc<dyn TokenVerifier> = Arc::new(JwtTokenVerifier::new(config.jwt.clone())?);
-    let modules = AppModules::in_memory(db, verifier);
+    let auth = AuthContext::with_cookie_names(verifier, config.jwt.cookie_names.clone());
+    let modules = AppModules::in_memory(db, auth);
 
     build_router(modules, &config.api_prefix, &config.cors_origins)
 }

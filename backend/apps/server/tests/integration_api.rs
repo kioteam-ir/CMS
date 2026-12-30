@@ -4,7 +4,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use cms_auth::test_utils::{exp_in_future, sign_hs256};
-use cms_auth::{JwtConfig, JwtTokenVerifier, TokenVerifier};
+use cms_auth::{AuthContext, JwtConfig, JwtTokenVerifier, TokenVerifier};
 use cms_db::InMemoryDatabase;
 use cms_server::{AppModules, build_router};
 use http_body_util::BodyExt;
@@ -17,7 +17,7 @@ fn test_app() -> Router {
     let db = Arc::new(InMemoryDatabase::default());
     let verifier: Arc<dyn TokenVerifier> =
         Arc::new(JwtTokenVerifier::new(JwtConfig::hs256(TEST_SECRET)).unwrap());
-    let modules = AppModules::in_memory(db, verifier);
+    let modules = AppModules::in_memory(db, AuthContext::new(verifier));
     build_router(modules, "/api/v1", &["*".to_owned()]).unwrap()
 }
 
