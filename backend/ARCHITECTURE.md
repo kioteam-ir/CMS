@@ -16,10 +16,10 @@ cms/
     └── crates/
         ├── cms-core/           # Shared kernel: IDs, Actor/Permission, AuthorLookup seam, Pagination, CoreError
         ├── cms-db/             # Host DB integration: StorageNamespace (schema/prefix), isolated migrations, DatabaseHandle
-        ├── cms-auth/           # Host JWT verification (HS*/RS256/ES256), claim mapping, RBAC policy & Axum extractors
-        ├── cms-authors/        # Author profiles & public author metadata (`/authors`, `/admin/authors`)
-        ├── cms-blog/           # Blog posts: public reading + admin CRUD & editing (`/posts`, `/admin/posts`)
-        └── cms-engagement/     # User likes & comments (`/posts/{id}/likes`, `/posts/{id}/comments`, `/comments/{id}`)
+        ├── cms-auth/           # Host JWT (Bearer + Cookie), Debug Auth Bypass, RBAC policy, surface middleware & `/auth/me`
+        ├── cms-authors/        # Author profiles & public metadata (`front_router` + `admin_router`)
+        ├── cms-blog/           # Blog posts: public reading (`front_router`) + admin CRUD & editing (`admin_router`)
+        └── cms-engagement/     # User likes & comments (`front_router`) + comment moderation (`admin_router`)
 ```
 
 ## Crate Dependency Graph (Strictly Acyclic)
@@ -57,6 +57,12 @@ cms/
 - **Conservative pool defaults**: defaults to `max_connections = 5` so CMS never starves the host app's DB connection budget.
 
 ### 2. Host JWT Authentication & Authorization (`cms-auth`)
-- **No duplicate user/login tables**: verifies tokens issued by the host app (`HS256/384/512`, `RS256`, `ES256`).
-- **Flexible claim mapping**: adapts to any host JWT schema (`sub` / numeric user IDs, `role` or `roles`, `permissions`, `name`, `email`, and configurable admin role names).
-- **Composable Axum extractors**: `AuthenticatedUser`, `OptionalUser` (fail-closed on invalid tokens), and `RequireAdmin`, paired with fine-grained `Permission` checks inside services.
+- **No duplicate user/login tables**: verifies tokens issued by the host app (`HS256/384/512`, `RS256`, `ES256`) from `Authorization: Bearer <token>` or configurable cookies (`CMS_JWT_COOKIE_NAME`).
+- **Flexible claim mapping**: adapts to any host JWT schema (`sub` / numeric user IDs, `role` or `roles`, `is_admin`, `permissions`, `name`, `email`, and configurable admin role names).
+- **Defense-in-depth surfaces**: `require_admin_surface_middleware` guards the entire `blog/admin` subtree while services enforce fine-grained `Permission` checks (`AuthenticatedUser`, `OptionalUser`, `RequireAdmin`, `RequireAdminSurface`).
+- **Local-dev bypass**: opt-in `CMS_DEBUG_SKIP_AUTH=true` skips cookie & JWT validation and injects a synthetic debug actor (with optional `X-Debug-*` header overrides for testing roles/anonymous flows).
+
+### 3. Host Base URL & Route Surfaces (`cms-server`)
+- **`CMS_BASE_URL`**: accepts a full host URL (`https://example.com`, `https://example.com/api`) or path prefix (`/api`, `""`).
+- **Front Surface (`{base_url}/blog/front/...`)**: public post reading, author display profiles, self-profile editing, likes, comments, and `/auth/me`.
+- **Admin Surface (`{base_url}/blog/admin/...`)**: admin/editor post CRUD, author management, comment moderation, and `/auth/me`.
