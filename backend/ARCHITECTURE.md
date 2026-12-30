@@ -62,7 +62,8 @@ cms/
 - **Defense-in-depth surfaces**: `require_admin_surface_middleware` guards the entire `blog/admin` subtree while services enforce fine-grained `Permission` checks (`AuthenticatedUser`, `OptionalUser`, `RequireAdmin`, `RequireAdminSurface`).
 - **Local-dev bypass**: opt-in `CMS_DEBUG_SKIP_AUTH=true` skips cookie & JWT validation and injects a synthetic debug actor (with optional `X-Debug-*` header overrides for testing roles/anonymous flows).
 
-### 3. Host Base URL & Route Surfaces (`cms-server`)
+### 3. Host Base URL, Route Surfaces & Swagger UI (`cms-server`)
 - **`CMS_BASE_URL`**: accepts a full host URL (`https://example.com`, `https://example.com/api`) or path prefix (`/api`, `""`).
 - **Front Surface (`{base_url}/blog/front/...`)**: public post reading, author display profiles, self-profile editing, likes, comments, and `/auth/me`.
 - **Admin Surface (`{base_url}/blog/admin/...`)**: admin/editor post CRUD, author management, comment moderation, and `/auth/me`.
+- **Interactive API Docs (`{base_url}/blog/docs`)**: vendored Swagger UI and OpenAPI 3 JSON (`{base_url}/blog/docs/openapi.json`) composed modularly from each crate's `OpenApi` spec, toggleable via `CMS_DOCS_ENABLED`.
