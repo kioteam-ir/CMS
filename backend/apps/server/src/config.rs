@@ -1,19 +1,36 @@
 use std::env;
 use std::net::SocketAddr;
 
-use cms_auth::{ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial, default_cookie_names};
-use cms_core::{CoreError, CoreResult};
+use cms_auth::{
+    ClaimMapping, DebugAuthConfig, JwtAlgorithm, JwtConfig, JwtKeyMaterial, default_cookie_names,
+};
+use cms_core::{Actor, CoreError, CoreResult, ExternalUserId, Permission};
 use cms_db::{DatabaseConfig, DatabaseEngine, PoolConfig, StorageNamespace};
+
+use crate::BaseUrl;
+
+/// Active authentication strategy loaded from environment configuration.
+#[derive(Debug, Clone)]
+pub enum AuthConfig {
+    Jwt(JwtConfig),
+    DebugBypass(DebugAuthConfig),
+}
+
+impl AuthConfig {
+    pub fn is_debug_bypass(&self) -> bool {
+        matches!(self, Self::DebugBypass(_))
+    }
+}
 
 /// 12-factor environment configuration designed for embedding the CMS container
 /// directly inside any host application's Docker setup.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub bind_addr: SocketAddr,
-    pub api_prefix: String,
+    pub base_url: BaseUrl,
     pub cors_origins: Vec<String>,
     pub database: DatabaseConfig,
-    pub jwt: JwtConfig,
+    pub auth: AuthConfig,
 }
 
 impl ServerConfig {
@@ -23,18 +40,25 @@ impl ServerConfig {
             CoreError::Validation(format!("invalid CMS_BIND_ADDR '{bind_raw}': {err}"))
         })?;
 
-        let api_prefix = normalize_api_prefix(&env_or("CMS_API_PREFIX", "/api/v1"));
-        let cors_origins = parse_csv(&env_or("CMS_CORS_ORIGINS", "*"));
+        let base_url = BaseUrl::parse(&env_or("CMS_BASE_URL", ""))?;
+
+        let cors_origins = match env_opt("CMS_CORS_ORIGINS") {
+            Some(raw) => parse_csv(&raw),
+            None => match base_url.origin() {
+                Some(origin) => vec![origin.to_owned()],
+                None => vec!["*".to_owned()],
+            },
+        };
 
         let database = load_database_config()?;
-        let jwt = load_jwt_config()?;
+        let auth = load_auth_config()?;
 
         Ok(Self {
             bind_addr,
-            api_prefix,
+            base_url,
             cors_origins,
             database,
-            jwt,
+            auth,
         })
     }
 }
@@ -71,12 +95,59 @@ fn load_database_config() -> CoreResult<DatabaseConfig> {
     Ok(config)
 }
 
-fn load_jwt_config() -> CoreResult<JwtConfig> {
+fn load_auth_config() -> CoreResult<AuthConfig> {
+    let default_claims = ClaimMapping::default();
+    let admin_roles = match env_opt("CMS_JWT_ADMIN_ROLES") {
+        Some(raw) => parse_csv(&raw),
+        None => default_claims.admin_roles.clone(),
+    };
+
+    if parse_bool_env("CMS_DEBUG_SKIP_AUTH", false)? {
+        let user_id = ExternalUserId::new(env_or("CMS_DEBUG_USER_ID", "debug-admin"))?;
+        let roles = match env_opt("CMS_DEBUG_USER_ROLES") {
+            Some(raw) => parse_csv(&raw),
+            None => vec!["admin".to_owned()],
+        };
+        let permissions = env_opt("CMS_DEBUG_USER_PERMISSIONS")
+            .map(|raw| {
+                parse_csv(&raw)
+                    .into_iter()
+                    .filter_map(|p| Permission::from_claim_str(&p))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let is_admin = match env_opt("CMS_DEBUG_IS_ADMIN") {
+            Some(_) => parse_bool_env("CMS_DEBUG_IS_ADMIN", true)?,
+            None => roles.iter().any(|r| {
+                admin_roles
+                    .iter()
+                    .any(|admin_role| r.eq_ignore_ascii_case(admin_role))
+            }),
+        };
+
+        let display_name = Some(env_or("CMS_DEBUG_USER_NAME", "Debug Admin"));
+        let allow_header_override = parse_bool_env("CMS_DEBUG_ALLOW_HEADER_OVERRIDE", true)?;
+
+        return Ok(AuthConfig::DebugBypass(DebugAuthConfig {
+            default_actor: Actor {
+                user_id,
+                roles,
+                permissions,
+                is_admin,
+                display_name,
+                email: None,
+            },
+            admin_roles,
+            allow_header_override,
+        }));
+    }
+
     let algorithm = JwtAlgorithm::parse(&env_or("CMS_JWT_ALGORITHM", "HS256"))?;
     let key = if algorithm.is_symmetric() {
         let secret = env_opt("CMS_JWT_SECRET").ok_or_else(|| {
             CoreError::Validation(
-                "CMS_JWT_SECRET is required when using symmetric HS* JWT algorithms".into(),
+                "CMS_JWT_SECRET is required when using symmetric HS* JWT algorithms (or enable CMS_DEBUG_SKIP_AUTH=true for local dev)".into(),
             )
         })?;
         JwtKeyMaterial::HmacSecret(secret)
@@ -88,12 +159,6 @@ fn load_jwt_config() -> CoreResult<JwtConfig> {
             )
         })?;
         JwtKeyMaterial::PublicKeyPem(pem.replace("\\n", "\n"))
-    };
-
-    let default_claims = ClaimMapping::default();
-    let admin_roles = match env_opt("CMS_JWT_ADMIN_ROLES") {
-        Some(raw) => parse_csv(&raw),
-        None => default_claims.admin_roles,
     };
 
     let claims = ClaimMapping {
@@ -115,7 +180,7 @@ fn load_jwt_config() -> CoreResult<JwtConfig> {
         .map(|raw| parse_csv(&raw))
         .unwrap_or_else(default_cookie_names);
 
-    Ok(JwtConfig {
+    Ok(AuthConfig::Jwt(JwtConfig {
         algorithm,
         key,
         issuer: env_opt("CMS_JWT_ISSUER"),
@@ -123,18 +188,7 @@ fn load_jwt_config() -> CoreResult<JwtConfig> {
         leeway_secs: parse_u64_env("CMS_JWT_LEEWAY_SECS", 60)?,
         cookie_names,
         claims,
-    })
-}
-
-fn normalize_api_prefix(raw: &str) -> String {
-    let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() || trimmed == "/" {
-        String::new()
-    } else if trimmed.starts_with('/') {
-        trimmed.to_owned()
-    } else {
-        format!("/{trimmed}")
-    }
+    }))
 }
 
 fn env_opt(key: &str) -> Option<String> {

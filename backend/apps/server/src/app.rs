@@ -2,7 +2,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::http::{HeaderValue, Method, header};
+use axum::http::{HeaderName, HeaderValue, Method, header};
+use cms_auth::debug::{
+    HEADER_DEBUG_ANONYMOUS, HEADER_DEBUG_IS_ADMIN, HEADER_DEBUG_PERMISSIONS, HEADER_DEBUG_ROLES,
+    HEADER_DEBUG_USER_ID, HEADER_DEBUG_USER_NAME,
+};
 use cms_auth::{AuthContext, JwtTokenVerifier, TokenVerifier};
 use cms_authors::{AuthorService, InMemoryAuthorRepository};
 use cms_blog::{BlogService, InMemoryPostRepository};
@@ -14,7 +18,7 @@ use cms_engagement::{
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
-use crate::{ServerConfig, health};
+use crate::{AuthConfig, BaseUrl, ServerConfig, health};
 
 /// Registry of all feature modules composed into the CMS backend.
 pub fn registered_modules() -> Vec<ModuleInfo> {
@@ -93,36 +97,44 @@ pub fn build_router_from_config(config: &ServerConfig) -> CoreResult<Router> {
         }
     };
 
-    let verifier: Arc<dyn TokenVerifier> = Arc::new(JwtTokenVerifier::new(config.jwt.clone())?);
-    let auth = AuthContext::with_cookie_names(verifier, config.jwt.cookie_names.clone());
+    let auth = match &config.auth {
+        AuthConfig::Jwt(jwt_cfg) => {
+            let verifier: Arc<dyn TokenVerifier> =
+                Arc::new(JwtTokenVerifier::new(jwt_cfg.clone())?);
+            AuthContext::with_cookie_names(verifier, jwt_cfg.cookie_names.clone())
+        }
+        AuthConfig::DebugBypass(debug_cfg) => AuthContext::debug_bypass(debug_cfg.clone()),
+    };
     let modules = AppModules::in_memory(db, auth);
 
-    build_router(modules, &config.api_prefix, &config.cors_origins)
+    build_router(modules, &config.base_url, &config.cors_origins)
 }
 
 /// Mounts all independent module routers, health probes, CORS, and request tracing.
 pub fn build_router(
     modules: AppModules,
-    api_prefix: &str,
+    base_url: &BaseUrl,
     cors_origins: &[String],
 ) -> CoreResult<Router> {
+    let debug_bypass = modules.auth.is_debug_bypass();
     let api_router = Router::new()
         .merge(cms_authors::router(modules.authors, modules.auth.clone()))
         .merge(cms_blog::router(modules.blog, modules.auth.clone()))
         .merge(cms_engagement::router(modules.engagement, modules.auth));
 
     let root = Router::new().merge(health::router(modules.db));
-    let root = if api_prefix.is_empty() {
+    let mount_prefix = base_url.mount_prefix();
+    let root = if mount_prefix.is_empty() {
         root.merge(api_router)
     } else {
-        root.nest(api_prefix, api_router)
+        root.nest(mount_prefix, api_router)
     };
 
-    let cors = build_cors_layer(cors_origins)?;
+    let cors = build_cors_layer(cors_origins, debug_bypass)?;
     Ok(root.layer(cors).layer(TraceLayer::new_for_http()))
 }
 
-fn build_cors_layer(origins: &[String]) -> CoreResult<CorsLayer> {
+fn build_cors_layer(origins: &[String], debug_bypass: bool) -> CoreResult<CorsLayer> {
     if origins.is_empty() || origins.iter().any(|o| o == "*") {
         return Ok(CorsLayer::new()
             .allow_origin(Any)
@@ -139,8 +151,23 @@ fn build_cors_layer(origins: &[String]) -> CoreResult<CorsLayer> {
         })
         .collect::<CoreResult<Vec<_>>>()?;
 
+    let mut allowed_headers = vec![header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT];
+    if debug_bypass {
+        for debug_header in [
+            HEADER_DEBUG_USER_ID,
+            HEADER_DEBUG_ROLES,
+            HEADER_DEBUG_IS_ADMIN,
+            HEADER_DEBUG_PERMISSIONS,
+            HEADER_DEBUG_USER_NAME,
+            HEADER_DEBUG_ANONYMOUS,
+        ] {
+            allowed_headers.push(HeaderName::from_static(debug_header));
+        }
+    }
+
     Ok(CorsLayer::new()
         .allow_origin(AllowOrigin::list(parsed))
+        .allow_credentials(true)
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -149,5 +176,5 @@ fn build_cors_layer(origins: &[String]) -> CoreResult<CorsLayer> {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT]))
+        .allow_headers(allowed_headers))
 }

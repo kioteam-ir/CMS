@@ -52,9 +52,17 @@ async fn main() {
         }
     };
 
+    if config.auth.is_debug_bypass() {
+        tracing::warn!(
+            "CMS_DEBUG_SKIP_AUTH is ENABLED — cookie and JWT checks are bypassed! Never enable this in production."
+        );
+    }
+
     tracing::info!(
         addr = %config.bind_addr,
-        api_prefix = %config.api_prefix,
+        base_origin = ?config.base_url.origin(),
+        front_prefix = %config.base_url.front_prefix(),
+        admin_prefix = %config.base_url.admin_prefix(),
         "CMS backend server listening"
     );
 

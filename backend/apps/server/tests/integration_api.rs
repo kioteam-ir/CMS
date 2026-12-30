@@ -6,7 +6,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use cms_auth::test_utils::{exp_in_future, sign_hs256};
 use cms_auth::{AuthContext, JwtConfig, JwtTokenVerifier, TokenVerifier};
 use cms_db::InMemoryDatabase;
-use cms_server::{AppModules, build_router};
+use cms_server::{AppModules, BaseUrl, build_router};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -18,7 +18,8 @@ fn test_app() -> Router {
     let verifier: Arc<dyn TokenVerifier> =
         Arc::new(JwtTokenVerifier::new(JwtConfig::hs256(TEST_SECRET)).unwrap());
     let modules = AppModules::in_memory(db, AuthContext::new(verifier));
-    build_router(modules, "/api/v1", &["*".to_owned()]).unwrap()
+    let base_url = BaseUrl::parse("/api/v1").unwrap();
+    build_router(modules, &base_url, &["*".to_owned()]).unwrap()
 }
 
 fn admin_token(user_id: &str) -> String {
