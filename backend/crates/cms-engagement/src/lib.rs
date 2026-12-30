@@ -7,7 +7,7 @@ pub mod service;
 use cms_core::ModuleInfo;
 
 pub use domain::{Comment, CommentView, CreateCommentInput, LikeStatus, UpdateCommentInput};
-pub use http::{admin_router, front_router};
+pub use http::{AdminEngagementApiDoc, FrontEngagementApiDoc, admin_router, front_router};
 pub use memory::{InMemoryCommentRepository, InMemoryLikeRepository};
 pub use ports::{CommentRepository, LikeRepository, PostExistenceChecker};
 pub use service::EngagementService;

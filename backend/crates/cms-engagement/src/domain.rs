@@ -1,10 +1,11 @@
 use chrono::{DateTime, Utc};
 use cms_core::{AuthorSummary, CommentId, CoreError, CoreResult, ExternalUserId, PostId};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 const MAX_COMMENT_LEN: usize = 5_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Comment {
     pub id: CommentId,
     pub post_id: PostId,
@@ -15,24 +16,24 @@ pub struct Comment {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct CommentView {
     #[serde(flatten)]
     pub comment: Comment,
     pub author: Option<AuthorSummary>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateCommentInput {
     pub body: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct UpdateCommentInput {
     pub body: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LikeStatus {
     pub post_id: PostId,
     pub total_likes: u64,
