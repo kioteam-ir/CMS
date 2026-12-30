@@ -1,0 +1,35 @@
+[package]
+name = "cms-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "cms_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cms-server"
+path = "src/main.rs"
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+cms-auth.workspace = true
+cms-authors.workspace = true
+cms-blog.workspace = true
+cms-core.workspace = true
+cms-db.workspace = true
+cms-engagement.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+cms-auth = { path = "../../crates/cms-auth", features = ["test-utils"] }
+http-body-util.workspace = true
+serde_json.workspace = true
+tower.workspace = true

@@ -1,0 +1,25 @@
+# Rust build artifacts
+/backend/target/
+**/target/
+**/*.rs.bk
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Future frontend artifacts
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.next/
+/frontend/build/

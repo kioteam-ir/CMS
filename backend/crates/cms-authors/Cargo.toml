@@ -1,0 +1,14 @@
+[package]
+name = "cms-authors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+cms-auth.workspace = true
+cms-core.workspace = true
+serde.workspace = true
