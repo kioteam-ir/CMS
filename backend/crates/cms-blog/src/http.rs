@@ -4,7 +4,7 @@ use axum::extract::{FromRef, Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use cms_auth::{AuthContext, AuthenticatedUser};
+use cms_auth::{AuthContext, RequireAdminSurface};
 use cms_core::{CoreResult, ExternalUserId, PageRequest, PageResponse, PostId};
 use serde::Deserialize;
 
@@ -32,18 +32,25 @@ struct AdminListQuery {
     page: PageRequest,
 }
 
-pub fn router(service: Arc<BlogService>, auth: AuthContext) -> Router {
+/// Public reading routes mounted under `blog/front`.
+pub fn front_router(service: Arc<BlogService>, auth: AuthContext) -> Router {
     let state = BlogHttpState { service, auth };
 
     Router::new()
-        // Public reading endpoints
         .route("/posts", get(list_published_posts))
         .route("/posts/slug/{slug}", get(get_published_post_by_slug))
         .route("/posts/{post_id}", get(get_published_post_by_id))
-        // Admin / authorized authoring endpoints
-        .route("/admin/posts", get(list_admin_posts).post(create_post))
+        .with_state(state)
+}
+
+/// Editorial and admin CRUD routes mounted under `blog/admin`.
+pub fn admin_router(service: Arc<BlogService>, auth: AuthContext) -> Router {
+    let state = BlogHttpState { service, auth };
+
+    Router::new()
+        .route("/posts", get(list_admin_posts).post(create_post))
         .route(
-            "/admin/posts/{post_id}",
+            "/posts/{post_id}",
             get(get_admin_post).patch(update_post).delete(delete_post),
         )
         .with_state(state)
@@ -75,7 +82,7 @@ async fn get_published_post_by_slug(
 
 async fn list_admin_posts(
     State(state): State<BlogHttpState>,
-    AuthenticatedUser(actor): AuthenticatedUser,
+    RequireAdminSurface(actor): RequireAdminSurface,
     Query(query): Query<AdminListQuery>,
 ) -> CoreResult<Json<PageResponse<PostView>>> {
     let filter = PostFilter {
@@ -88,7 +95,7 @@ async fn list_admin_posts(
 
 async fn get_admin_post(
     State(state): State<BlogHttpState>,
-    AuthenticatedUser(actor): AuthenticatedUser,
+    RequireAdminSurface(actor): RequireAdminSurface,
     Path(id): Path<PostId>,
 ) -> CoreResult<Json<PostView>> {
     let post = state.service.get_by_id_admin(&actor, id).await?;
@@ -97,7 +104,7 @@ async fn get_admin_post(
 
 async fn create_post(
     State(state): State<BlogHttpState>,
-    AuthenticatedUser(actor): AuthenticatedUser,
+    RequireAdminSurface(actor): RequireAdminSurface,
     Json(input): Json<CreatePostInput>,
 ) -> CoreResult<(StatusCode, Json<PostView>)> {
     let post = state.service.create_post(&actor, input).await?;
@@ -106,7 +113,7 @@ async fn create_post(
 
 async fn update_post(
     State(state): State<BlogHttpState>,
-    AuthenticatedUser(actor): AuthenticatedUser,
+    RequireAdminSurface(actor): RequireAdminSurface,
     Path(id): Path<PostId>,
     Json(input): Json<UpdatePostInput>,
 ) -> CoreResult<Json<PostView>> {
@@ -116,7 +123,7 @@ async fn update_post(
 
 async fn delete_post(
     State(state): State<BlogHttpState>,
-    AuthenticatedUser(actor): AuthenticatedUser,
+    RequireAdminSurface(actor): RequireAdminSurface,
     Path(id): Path<PostId>,
 ) -> CoreResult<StatusCode> {
     state.service.delete_post(&actor, id).await?;

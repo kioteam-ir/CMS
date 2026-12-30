@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::extract::{FromRef, Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use cms_auth::{AuthContext, AuthenticatedUser, RequireAdmin};
+use cms_auth::{AuthContext, AuthenticatedUser, RequireAdminSurface};
 use cms_core::{CoreResult, ExternalUserId};
 
 use crate::{AuthorProfile, AuthorService, UpsertAuthorInput};
@@ -20,13 +20,22 @@ impl FromRef<AuthorsHttpState> for AuthContext {
     }
 }
 
-pub fn router(service: Arc<AuthorService>, auth: AuthContext) -> Router {
+/// Public and self-service author routes mounted under `blog/front`.
+pub fn front_router(service: Arc<AuthorService>, auth: AuthContext) -> Router {
     let state = AuthorsHttpState { service, auth };
 
     Router::new()
         .route("/authors/{user_id}", get(get_author))
         .route("/authors/me", put(upsert_my_profile))
-        .route("/admin/authors/{user_id}", put(admin_upsert_author))
+        .with_state(state)
+}
+
+/// Administrative author management routes mounted under `blog/admin`.
+pub fn admin_router(service: Arc<AuthorService>, auth: AuthContext) -> Router {
+    let state = AuthorsHttpState { service, auth };
+
+    Router::new()
+        .route("/authors/{user_id}", put(admin_upsert_author))
         .with_state(state)
 }
 
@@ -51,7 +60,7 @@ async fn upsert_my_profile(
 
 async fn admin_upsert_author(
     State(state): State<AuthorsHttpState>,
-    RequireAdmin(actor): RequireAdmin,
+    RequireAdminSurface(actor): RequireAdminSurface,
     Path(raw_user_id): Path<String>,
     Json(input): Json<UpsertAuthorInput>,
 ) -> CoreResult<Json<AuthorProfile>> {

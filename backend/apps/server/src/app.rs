@@ -7,7 +7,7 @@ use cms_auth::debug::{
     HEADER_DEBUG_ANONYMOUS, HEADER_DEBUG_IS_ADMIN, HEADER_DEBUG_PERMISSIONS, HEADER_DEBUG_ROLES,
     HEADER_DEBUG_USER_ID, HEADER_DEBUG_USER_NAME,
 };
-use cms_auth::{AuthContext, JwtTokenVerifier, TokenVerifier};
+use cms_auth::{AuthContext, JwtTokenVerifier, TokenVerifier, require_admin_surface_middleware};
 use cms_authors::{AuthorService, InMemoryAuthorRepository};
 use cms_blog::{BlogService, InMemoryPostRepository};
 use cms_core::{AuthorLookup, CoreError, CoreResult, ModuleInfo, PostId};
@@ -110,25 +110,51 @@ pub fn build_router_from_config(config: &ServerConfig) -> CoreResult<Router> {
     build_router(modules, &config.base_url, &config.cors_origins)
 }
 
-/// Mounts all independent module routers, health probes, CORS, and request tracing.
+/// Mounts all module routers across the `blog/front` and `blog/admin` surfaces
+/// under the host-configured `BaseUrl`, attaching the admin surface auth guard,
+/// health probes, CORS, and request tracing.
 pub fn build_router(
     modules: AppModules,
     base_url: &BaseUrl,
     cors_origins: &[String],
 ) -> CoreResult<Router> {
     let debug_bypass = modules.auth.is_debug_bypass();
-    let api_router = Router::new()
-        .merge(cms_authors::router(modules.authors, modules.auth.clone()))
-        .merge(cms_blog::router(modules.blog, modules.auth.clone()))
-        .merge(cms_engagement::router(modules.engagement, modules.auth));
 
-    let root = Router::new().merge(health::router(modules.db));
-    let mount_prefix = base_url.mount_prefix();
-    let root = if mount_prefix.is_empty() {
-        root.merge(api_router)
-    } else {
-        root.nest(mount_prefix, api_router)
-    };
+    let front_surface = Router::new()
+        .merge(cms_auth::front_router(modules.auth.clone()))
+        .merge(cms_authors::front_router(
+            modules.authors.clone(),
+            modules.auth.clone(),
+        ))
+        .merge(cms_blog::front_router(
+            modules.blog.clone(),
+            modules.auth.clone(),
+        ))
+        .merge(cms_engagement::front_router(
+            modules.engagement.clone(),
+            modules.auth.clone(),
+        ));
+
+    let admin_surface = Router::new()
+        .merge(cms_auth::admin_router(modules.auth.clone()))
+        .merge(cms_authors::admin_router(
+            modules.authors,
+            modules.auth.clone(),
+        ))
+        .merge(cms_blog::admin_router(modules.blog, modules.auth.clone()))
+        .merge(cms_engagement::admin_router(
+            modules.engagement,
+            modules.auth.clone(),
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            modules.auth,
+            require_admin_surface_middleware,
+        ));
+
+    let root = Router::new()
+        .merge(health::router(modules.db))
+        .nest(&base_url.front_prefix(), front_surface)
+        .nest(&base_url.admin_prefix(), admin_surface);
 
     let cors = build_cors_layer(cors_origins, debug_bypass)?;
     Ok(root.layer(cors).layer(TraceLayer::new_for_http()))

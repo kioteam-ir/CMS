@@ -4,7 +4,7 @@ use axum::extract::{FromRef, Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
-use cms_auth::{AuthContext, AuthenticatedUser, OptionalUser};
+use cms_auth::{AuthContext, AuthenticatedUser, OptionalUser, RequireAdminSurface};
 use cms_core::{CommentId, CoreResult, PageRequest, PageResponse, PostId};
 
 use crate::{CommentView, CreateCommentInput, EngagementService, LikeStatus, UpdateCommentInput};
@@ -21,7 +21,8 @@ impl FromRef<EngagementHttpState> for AuthContext {
     }
 }
 
-pub fn router(service: Arc<EngagementService>, auth: AuthContext) -> Router {
+/// Reader and member engagement routes mounted under `blog/front`.
+pub fn front_router(service: Arc<EngagementService>, auth: AuthContext) -> Router {
     let state = EngagementHttpState { service, auth };
 
     Router::new()
@@ -36,6 +37,18 @@ pub fn router(service: Arc<EngagementService>, auth: AuthContext) -> Router {
         .route(
             "/posts/{post_id}/likes",
             get(get_likes).post(like_post).delete(unlike_post),
+        )
+        .with_state(state)
+}
+
+/// Comment moderation routes mounted under `blog/admin`.
+pub fn admin_router(service: Arc<EngagementService>, auth: AuthContext) -> Router {
+    let state = EngagementHttpState { service, auth };
+
+    Router::new()
+        .route(
+            "/comments/{comment_id}",
+            patch(admin_edit_comment).delete(admin_delete_comment),
         )
         .with_state(state)
 }
@@ -75,6 +88,28 @@ async fn edit_comment(
 async fn delete_comment(
     State(state): State<EngagementHttpState>,
     AuthenticatedUser(actor): AuthenticatedUser,
+    Path(comment_id): Path<CommentId>,
+) -> CoreResult<StatusCode> {
+    state.service.delete_comment(&actor, comment_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn admin_edit_comment(
+    State(state): State<EngagementHttpState>,
+    RequireAdminSurface(actor): RequireAdminSurface,
+    Path(comment_id): Path<CommentId>,
+    Json(input): Json<UpdateCommentInput>,
+) -> CoreResult<Json<CommentView>> {
+    let comment = state
+        .service
+        .edit_comment(&actor, comment_id, input)
+        .await?;
+    Ok(Json(comment))
+}
+
+async fn admin_delete_comment(
+    State(state): State<EngagementHttpState>,
+    RequireAdminSurface(actor): RequireAdminSurface,
     Path(comment_id): Path<CommentId>,
 ) -> CoreResult<StatusCode> {
     state.service.delete_comment(&actor, comment_id).await?;

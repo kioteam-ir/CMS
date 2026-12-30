@@ -7,7 +7,7 @@ pub mod service;
 use cms_core::ModuleInfo;
 
 pub use domain::{AuthorProfile, UpsertAuthorInput};
-pub use http::router;
+pub use http::{admin_router, front_router};
 pub use memory::InMemoryAuthorRepository;
 pub use ports::AuthorRepository;
 pub use service::AuthorService;

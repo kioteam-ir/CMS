@@ -18,7 +18,7 @@ fn test_app() -> Router {
     let verifier: Arc<dyn TokenVerifier> =
         Arc::new(JwtTokenVerifier::new(JwtConfig::hs256(TEST_SECRET)).unwrap());
     let modules = AppModules::in_memory(db, AuthContext::new(verifier));
-    let base_url = BaseUrl::parse("/api/v1").unwrap();
+    let base_url = BaseUrl::parse("").unwrap();
     build_router(modules, &base_url, &["*".to_owned()]).unwrap()
 }
 
@@ -99,7 +99,7 @@ async fn enforces_jwt_auth_and_admin_permissions_on_blog_crud() {
     let (status, _) = send_json(
         &app,
         Method::POST,
-        "/api/v1/admin/posts",
+        "/blog/admin/posts",
         None,
         Some(json!({ "title": "Unauthorized", "body": "Nope" })),
     )
@@ -111,7 +111,7 @@ async fn enforces_jwt_auth_and_admin_permissions_on_blog_crud() {
     let (status, _) = send_json(
         &app,
         Method::POST,
-        "/api/v1/admin/posts",
+        "/blog/admin/posts",
         Some(&user_jwt),
         Some(json!({ "title": "Forbidden", "body": "Nope" })),
     )
@@ -130,7 +130,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, author) = send_json(
         &app,
         Method::PUT,
-        "/api/v1/authors/me",
+        "/blog/front/authors/me",
         Some(&admin_jwt),
         Some(json!({
             "display_name": "Ali Rezaei",
@@ -145,7 +145,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, created) = send_json(
         &app,
         Method::POST,
-        "/api/v1/admin/posts",
+        "/blog/admin/posts",
         Some(&admin_jwt),
         Some(json!({
             "title": "Modular Rust CMS",
@@ -162,7 +162,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, _) = send_json(
         &app,
         Method::GET,
-        &format!("/api/v1/posts/slug/{slug}"),
+        &format!("/blog/front/posts/slug/{slug}"),
         None,
         None,
     )
@@ -173,7 +173,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, updated) = send_json(
         &app,
         Method::PATCH,
-        &format!("/api/v1/admin/posts/{post_id}"),
+        &format!("/blog/admin/posts/{post_id}"),
         Some(&admin_jwt),
         Some(json!({
             "body": "Updated and published content",
@@ -188,7 +188,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, public_post) = send_json(
         &app,
         Method::GET,
-        &format!("/api/v1/posts/slug/{slug}"),
+        &format!("/blog/front/posts/slug/{slug}"),
         None,
         None,
     )
@@ -200,7 +200,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, like_res) = send_json(
         &app,
         Method::POST,
-        &format!("/api/v1/posts/{post_id}/likes"),
+        &format!("/blog/front/posts/{post_id}/likes"),
         Some(&reader_jwt),
         None,
     )
@@ -212,7 +212,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, anon_likes) = send_json(
         &app,
         Method::GET,
-        &format!("/api/v1/posts/{post_id}/likes"),
+        &format!("/blog/front/posts/{post_id}/likes"),
         None,
         None,
     )
@@ -225,7 +225,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, comment) = send_json(
         &app,
         Method::POST,
-        &format!("/api/v1/posts/{post_id}/comments"),
+        &format!("/blog/front/posts/{post_id}/comments"),
         Some(&reader_jwt),
         Some(json!({ "body": "Great architecture!" })),
     )
@@ -237,7 +237,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, _) = send_json(
         &app,
         Method::PATCH,
-        &format!("/api/v1/comments/{comment_id}"),
+        &format!("/blog/front/comments/{comment_id}"),
         Some(&other_reader_jwt),
         Some(json!({ "body": "Hijacked" })),
     )
@@ -248,7 +248,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, edited_comment) = send_json(
         &app,
         Method::PATCH,
-        &format!("/api/v1/comments/{comment_id}"),
+        &format!("/blog/front/comments/{comment_id}"),
         Some(&reader_jwt),
         Some(json!({ "body": "Great modular architecture!" })),
     )
@@ -261,7 +261,7 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     let (status, _) = send_json(
         &app,
         Method::DELETE,
-        &format!("/api/v1/admin/posts/{post_id}"),
+        &format!("/blog/admin/posts/{post_id}"),
         Some(&admin_jwt),
         None,
     )
