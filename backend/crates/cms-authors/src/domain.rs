@@ -1,12 +1,13 @@
 use chrono::{DateTime, Utc};
 use cms_core::{AuthorSummary, CoreError, CoreResult, ExternalUserId};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 const MAX_DISPLAY_NAME_LEN: usize = 120;
 const MAX_BIO_LEN: usize = 1000;
 
 /// Public-facing profile of a content author, keyed by the host application's user ID.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct AuthorProfile {
     pub user_id: ExternalUserId,
     pub display_name: String,
@@ -27,7 +28,7 @@ impl From<AuthorProfile> for AuthorSummary {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct UpsertAuthorInput {
     pub display_name: String,
     #[serde(default)]
