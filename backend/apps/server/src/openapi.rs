@@ -114,3 +114,59 @@ pub fn swagger_ui_router(base_url: &BaseUrl, auth: &AuthContext) -> SwaggerUi {
     let doc = build_openapi_doc(base_url, auth);
     SwaggerUi::new(base_url.docs_path()).url(base_url.openapi_json_path(), doc)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use cms_auth::DebugAuthConfig;
+    use serde_json::Value;
+
+    use super::*;
+
+    fn collect_refs(value: &Value, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::String(r)) = map.get("$ref") {
+                    out.insert(r.clone());
+                }
+                for v in map.values() {
+                    collect_refs(v, out);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    collect_refs(item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn all_openapi_schema_refs_resolve_in_components() {
+        let auth = AuthContext::debug_bypass(DebugAuthConfig::default());
+        let doc = build_openapi_doc(&BaseUrl::parse("/api").unwrap(), &auth);
+        let json = serde_json::to_value(&doc).unwrap();
+
+        let schemas = json["components"]["schemas"].as_object().unwrap();
+        let mut refs = BTreeSet::new();
+        collect_refs(&json, &mut refs);
+
+        assert!(!refs.is_empty(), "expected OpenAPI spec to contain $refs");
+
+        let mut dangling = Vec::new();
+        for reference in refs {
+            if let Some(name) = reference.strip_prefix("#/components/schemas/")
+                && !schemas.contains_key(name)
+            {
+                dangling.push(reference);
+            }
+        }
+
+        assert!(
+            dangling.is_empty(),
+            "dangling OpenAPI $ref schemas (broken in Swagger UI): {dangling:?}"
+        );
+    }
+}
