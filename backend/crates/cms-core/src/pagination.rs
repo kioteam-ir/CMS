@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 
 pub const DEFAULT_PAGE: u32 = 1;
 pub const DEFAULT_PER_PAGE: u32 = 20;
@@ -12,11 +13,16 @@ fn default_per_page() -> u32 {
     DEFAULT_PER_PAGE
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PageRequest {
+    /// 1-based page number (default: 1).
     #[serde(default = "default_page")]
+    #[param(default = 1, minimum = 1)]
     pub page: u32,
+    /// Items per page (default: 20, max: 100).
     #[serde(default = "default_per_page")]
+    #[param(default = 20, minimum = 1, maximum = 100)]
     pub per_page: u32,
 }
 
@@ -47,7 +53,7 @@ impl PageRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct PageResponse<T> {
     pub items: Vec<T>,
     pub total: u64,

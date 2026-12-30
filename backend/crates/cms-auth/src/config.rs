@@ -62,9 +62,12 @@ pub struct ClaimMapping {
     pub user_id_claim: String,
     pub roles_claim: String,
     pub permissions_claim: String,
+    pub is_admin_claim: Option<String>,
     pub display_name_claim: Option<String>,
     pub email_claim: Option<String>,
     pub admin_roles: Vec<String>,
+    /// Coarse permission claim strings that confer full CMS administrator status.
+    pub admin_permissions: Vec<String>,
 }
 
 impl Default for ClaimMapping {
@@ -73,6 +76,7 @@ impl Default for ClaimMapping {
             user_id_claim: "sub".to_owned(),
             roles_claim: "roles".to_owned(),
             permissions_claim: "permissions".to_owned(),
+            is_admin_claim: Some("is_admin".to_owned()),
             display_name_claim: Some("name".to_owned()),
             email_claim: Some("email".to_owned()),
             admin_roles: vec![
@@ -80,8 +84,23 @@ impl Default for ClaimMapping {
                 "super_admin".to_owned(),
                 "cms_admin".to_owned(),
             ],
+            admin_permissions: vec![
+                "cms:admin".to_owned(),
+                "admin".to_owned(),
+                "cms:*".to_owned(),
+                "*".to_owned(),
+            ],
         }
     }
+}
+
+/// Checks case-insensitively whether any actor role matches configured admin roles.
+pub fn has_admin_role(roles: &[String], admin_roles: &[String]) -> bool {
+    roles.iter().any(|role| {
+        admin_roles
+            .iter()
+            .any(|admin_role| role.eq_ignore_ascii_case(admin_role))
+    })
 }
 
 /// Configuration for verifying JWT tokens minted by the host website.
@@ -92,6 +111,8 @@ pub struct JwtConfig {
     pub issuer: Option<String>,
     pub audience: Option<String>,
     pub leeway_secs: u64,
+    /// Cookie names checked (in priority order) when no `Authorization: Bearer` header is sent.
+    pub cookie_names: Vec<String>,
     pub claims: ClaimMapping,
 }
 
@@ -103,7 +124,12 @@ impl JwtConfig {
             issuer: None,
             audience: None,
             leeway_secs: 60,
+            cookie_names: default_cookie_names(),
             claims: ClaimMapping::default(),
         }
     }
+}
+
+pub fn default_cookie_names() -> Vec<String> {
+    vec!["access_token".to_owned()]
 }

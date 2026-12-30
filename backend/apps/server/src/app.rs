@@ -2,8 +2,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::http::{HeaderValue, Method, header};
-use cms_auth::{AuthContext, JwtTokenVerifier, TokenVerifier};
+use axum::http::{HeaderName, HeaderValue, Method, header};
+use cms_auth::{
+    ALL_DEBUG_HEADERS, AuthContext, JwtTokenVerifier, TokenVerifier,
+    require_admin_surface_middleware,
+};
 use cms_authors::{AuthorService, InMemoryAuthorRepository};
 use cms_blog::{BlogService, InMemoryPostRepository};
 use cms_core::{AuthorLookup, CoreError, CoreResult, ModuleInfo, PostId};
@@ -14,7 +17,7 @@ use cms_engagement::{
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
-use crate::{ServerConfig, health};
+use crate::{AuthConfig, BaseUrl, ServerConfig, health, openapi};
 
 /// Registry of all feature modules composed into the CMS backend.
 pub fn registered_modules() -> Vec<ModuleInfo> {
@@ -43,19 +46,17 @@ struct BlogPostExistenceBridge {
 #[async_trait]
 impl PostExistenceChecker for BlogPostExistenceBridge {
     async fn post_exists(&self, post_id: PostId) -> CoreResult<bool> {
-        self.blog.post_exists(post_id).await
+        self.blog.is_published(post_id).await
     }
 }
 
 impl AppModules {
-    /// Wires all CMS modules with in-memory repositories and the given JWT verifier.
+    /// Wires all CMS modules with in-memory repositories and the given auth context.
     ///
     /// When a concrete SQL driver adapter (PostgreSQL / MySQL / SQLite) is added
     /// in `cms-db`, a sibling constructor wires the SQL repository implementations
     /// while leaving every domain module and HTTP handler untouched.
-    pub fn in_memory(db: Arc<dyn DatabaseHandle>, verifier: Arc<dyn TokenVerifier>) -> Self {
-        let auth = AuthContext::new(verifier);
-
+    pub fn in_memory(db: Arc<dyn DatabaseHandle>, auth: AuthContext) -> Self {
         let author_repo = Arc::new(InMemoryAuthorRepository::new());
         let authors = Arc::new(AuthorService::new(author_repo));
         let author_lookup: Arc<dyn AuthorLookup> = authors.clone();
@@ -84,6 +85,24 @@ impl AppModules {
     }
 }
 
+/// HTTP mounting options controlling Base URL, CORS, and Swagger UI exposure.
+#[derive(Debug, Clone)]
+pub struct RouterOptions {
+    pub base_url: BaseUrl,
+    pub cors_origins: Vec<String>,
+    pub docs_enabled: bool,
+}
+
+impl RouterOptions {
+    pub fn new(base_url: BaseUrl) -> Self {
+        Self {
+            base_url,
+            cors_origins: vec!["*".to_owned()],
+            docs_enabled: true,
+        }
+    }
+}
+
 /// Builds the full HTTP application router from environment configuration.
 pub fn build_router_from_config(config: &ServerConfig) -> CoreResult<Router> {
     let db: Arc<dyn DatabaseHandle> = match config.database.engine {
@@ -95,35 +114,74 @@ pub fn build_router_from_config(config: &ServerConfig) -> CoreResult<Router> {
         }
     };
 
-    let verifier: Arc<dyn TokenVerifier> = Arc::new(JwtTokenVerifier::new(config.jwt.clone())?);
-    let modules = AppModules::in_memory(db, verifier);
+    let auth = match &config.auth {
+        AuthConfig::Jwt(jwt_cfg) => {
+            let verifier: Arc<dyn TokenVerifier> =
+                Arc::new(JwtTokenVerifier::new(jwt_cfg.clone())?);
+            AuthContext::with_cookie_names(verifier, jwt_cfg.cookie_names.clone())
+        }
+        AuthConfig::DebugBypass(debug_cfg) => AuthContext::debug_bypass(debug_cfg.clone()),
+    };
+    let modules = AppModules::in_memory(db, auth);
 
-    build_router(modules, &config.api_prefix, &config.cors_origins)
+    build_router(
+        modules,
+        &RouterOptions {
+            base_url: config.base_url.clone(),
+            cors_origins: config.cors_origins.clone(),
+            docs_enabled: config.docs_enabled,
+        },
+    )
 }
 
-/// Mounts all independent module routers, health probes, CORS, and request tracing.
-pub fn build_router(
-    modules: AppModules,
-    api_prefix: &str,
-    cors_origins: &[String],
-) -> CoreResult<Router> {
-    let api_router = Router::new()
-        .merge(cms_authors::router(modules.authors, modules.auth.clone()))
-        .merge(cms_blog::router(modules.blog, modules.auth.clone()))
-        .merge(cms_engagement::router(modules.engagement, modules.auth));
+/// Mounts all module routers across the `blog/front` and `blog/admin` surfaces
+/// under the host-configured `BaseUrl`, attaching the admin surface auth guard,
+/// optional Swagger UI, health probes, CORS, and request tracing.
+pub fn build_router(modules: AppModules, options: &RouterOptions) -> CoreResult<Router> {
+    let debug_bypass = modules.auth.is_debug_bypass();
 
-    let root = Router::new().merge(health::router(modules.db));
-    let root = if api_prefix.is_empty() {
-        root.merge(api_router)
-    } else {
-        root.nest(api_prefix, api_router)
-    };
+    let front_surface = Router::new()
+        .merge(cms_auth::front_router(modules.auth.clone()))
+        .merge(cms_authors::front_router(
+            modules.authors.clone(),
+            modules.auth.clone(),
+        ))
+        .merge(cms_blog::front_router(modules.blog.clone()))
+        .merge(cms_engagement::front_router(
+            modules.engagement.clone(),
+            modules.auth.clone(),
+        ));
 
-    let cors = build_cors_layer(cors_origins)?;
+    let admin_surface = Router::new()
+        .merge(cms_auth::admin_router(modules.auth.clone()))
+        .merge(cms_authors::admin_router(
+            modules.authors,
+            modules.auth.clone(),
+        ))
+        .merge(cms_blog::admin_router(modules.blog, modules.auth.clone()))
+        .merge(cms_engagement::admin_router(
+            modules.engagement,
+            modules.auth.clone(),
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            modules.auth.clone(),
+            require_admin_surface_middleware,
+        ));
+
+    let mut root = Router::new()
+        .merge(health::router(modules.db))
+        .nest(&options.base_url.front_prefix(), front_surface)
+        .nest(&options.base_url.admin_prefix(), admin_surface);
+
+    if options.docs_enabled {
+        root = root.merge(openapi::swagger_ui_router(&options.base_url, &modules.auth));
+    }
+
+    let cors = build_cors_layer(&options.cors_origins, debug_bypass)?;
     Ok(root.layer(cors).layer(TraceLayer::new_for_http()))
 }
 
-fn build_cors_layer(origins: &[String]) -> CoreResult<CorsLayer> {
+fn build_cors_layer(origins: &[String], debug_bypass: bool) -> CoreResult<CorsLayer> {
     if origins.is_empty() || origins.iter().any(|o| o == "*") {
         return Ok(CorsLayer::new()
             .allow_origin(Any)
@@ -140,8 +198,16 @@ fn build_cors_layer(origins: &[String]) -> CoreResult<CorsLayer> {
         })
         .collect::<CoreResult<Vec<_>>>()?;
 
+    let mut allowed_headers = vec![header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT];
+    if debug_bypass {
+        for debug_header in ALL_DEBUG_HEADERS {
+            allowed_headers.push(HeaderName::from_static(debug_header));
+        }
+    }
+
     Ok(CorsLayer::new()
         .allow_origin(AllowOrigin::list(parsed))
+        .allow_credentials(true)
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -150,5 +216,5 @@ fn build_cors_layer(origins: &[String]) -> CoreResult<CorsLayer> {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT]))
+        .allow_headers(allowed_headers))
 }

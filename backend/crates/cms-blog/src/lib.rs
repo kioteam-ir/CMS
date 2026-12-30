@@ -7,7 +7,7 @@ pub mod service;
 use cms_core::ModuleInfo;
 
 pub use domain::{CreatePostInput, Post, PostFilter, PostStatus, PostView, UpdatePostInput};
-pub use http::router;
+pub use http::{AdminBlogApiDoc, FrontBlogApiDoc, admin_router, front_router};
 pub use memory::InMemoryPostRepository;
 pub use ports::PostRepository;
 pub use service::BlogService;

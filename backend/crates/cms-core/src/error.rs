@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use thiserror::Error;
+use utoipa::ToSchema;
 
 pub type CoreResult<T> = Result<T, CoreError>;
 
@@ -71,21 +72,23 @@ impl CoreError {
     }
 }
 
-#[derive(Debug, Serialize)]
-struct ErrorEnvelope {
-    error: ErrorBody,
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorResponse {
+    pub error: ErrorBody,
 }
 
-#[derive(Debug, Serialize)]
-struct ErrorBody {
-    code: &'static str,
-    message: String,
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorBody {
+    #[schema(example = "unauthorized")]
+    pub code: &'static str,
+    #[schema(example = "unauthorized: missing authentication token")]
+    pub message: String,
 }
 
 impl IntoResponse for CoreError {
     fn into_response(self) -> Response {
         let status = self.status_code();
-        let body = ErrorEnvelope {
+        let body = ErrorResponse {
             error: ErrorBody {
                 code: self.error_code(),
                 message: self.public_message(),

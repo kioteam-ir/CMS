@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::ExternalUserId;
 
 /// Fine-grained CMS permissions checked across domain modules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
     PostCreate,
@@ -43,7 +44,7 @@ impl Permission {
 }
 
 /// Verified caller identity extracted from the host application's JWT.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Actor {
     pub user_id: ExternalUserId,
     pub roles: Vec<String>,
@@ -56,6 +57,12 @@ pub struct Actor {
 impl Actor {
     pub fn can(&self, permission: Permission) -> bool {
         self.is_admin || self.permissions.contains(&permission)
+    }
+
+    /// Returns true if the actor is allowed to enter the `blog/admin` surface
+    /// (either an administrator or holding at least one explicit CMS permission).
+    pub fn has_admin_surface_access(&self) -> bool {
+        self.is_admin || !self.permissions.is_empty()
     }
 
     pub fn is_owner_of(&self, owner_id: &ExternalUserId) -> bool {

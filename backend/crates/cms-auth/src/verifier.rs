@@ -3,7 +3,7 @@ use cms_core::{Actor, CoreError, CoreResult, ExternalUserId, Permission};
 use jsonwebtoken::{DecodingKey, Validation, decode};
 use serde_json::{Map, Value};
 
-use crate::{ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial};
+use crate::{ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial, has_admin_role};
 
 /// Seam for verifying bearer tokens issued by the host application.
 #[async_trait]
@@ -65,14 +65,19 @@ impl JwtTokenVerifier {
             .map_err(|_| CoreError::Unauthorized("JWT identity claim is empty".into()))?;
 
         let roles = extract_roles(payload, &self.claims.roles_claim);
-        let is_admin = roles.iter().any(|role| {
-            self.claims
-                .admin_roles
-                .iter()
-                .any(|admin_role| role.eq_ignore_ascii_case(admin_role))
-        });
-
         let raw_permissions = extract_string_list(payload.get(&self.claims.permissions_claim));
+
+        let is_admin_by_flag = self
+            .claims
+            .is_admin_claim
+            .as_deref()
+            .and_then(|key| payload.get(key))
+            .is_some_and(value_is_truthy);
+        let is_admin_by_role = has_admin_role(&roles, &self.claims.admin_roles);
+        let is_admin_by_permission =
+            has_admin_role(&raw_permissions, &self.claims.admin_permissions);
+        let is_admin = is_admin_by_flag || is_admin_by_role || is_admin_by_permission;
+
         let mut permissions = Vec::new();
         for raw_perm in raw_permissions {
             if let Some(perm) = Permission::from_claim_str(&raw_perm)
@@ -150,6 +155,15 @@ fn build_decoding_key(algorithm: JwtAlgorithm, key: &JwtKeyMaterial) -> CoreResu
         _ => Err(CoreError::Validation(
             "JWT key material does not match configured algorithm".into(),
         )),
+    }
+}
+
+fn value_is_truthy(val: &Value) -> bool {
+    match val {
+        Value::Bool(flag) => *flag,
+        Value::Number(num) => num.as_u64() == Some(1),
+        Value::String(s) => matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "1"),
+        _ => false,
     }
 }
 
@@ -261,5 +275,41 @@ mod tests {
             }),
         );
         assert!(verifier.verify(&expired_token).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn recognizes_admin_via_is_admin_claim_without_admin_role() {
+        let verifier = JwtTokenVerifier::new(JwtConfig::hs256("super-secret")).unwrap();
+        let token = sign_hs256(
+            "super-secret",
+            &json!({
+                "sub": "user-99",
+                "roles": ["member"],
+                "is_admin": true,
+                "exp": exp_in_future(3600),
+            }),
+        );
+
+        let actor = verifier.verify(&token).await.unwrap();
+        assert!(actor.is_admin);
+        assert!(actor.has_admin_surface_access());
+    }
+
+    #[tokio::test]
+    async fn recognizes_admin_via_coarse_admin_permission_claim() {
+        let verifier = JwtTokenVerifier::new(JwtConfig::hs256("super-secret")).unwrap();
+        let token = sign_hs256(
+            "super-secret",
+            &json!({
+                "sub": "user-100",
+                "roles": ["member"],
+                "permissions": ["cms:admin"],
+                "exp": exp_in_future(3600),
+            }),
+        );
+
+        let actor = verifier.verify(&token).await.unwrap();
+        assert!(actor.is_admin);
+        assert!(actor.can(Permission::PostDeleteAny));
     }
 }
