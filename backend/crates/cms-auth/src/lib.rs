@@ -1,5 +1,7 @@
 pub mod config;
+pub mod debug;
 pub mod extractors;
+pub mod http;
 pub mod policy;
 mod token;
 pub mod verifier;
@@ -8,6 +10,13 @@ pub mod verifier;
 pub mod test_utils;
 
 pub use config::{ClaimMapping, JwtAlgorithm, JwtConfig, JwtKeyMaterial, default_cookie_names};
-pub use extractors::{AuthContext, AuthenticatedUser, OptionalUser, RequireAdmin};
-pub use policy::{require_admin, require_owner_or_permission, require_permission};
+pub use debug::DebugAuthConfig;
+pub use extractors::{
+    AuthContext, AuthenticatedUser, OptionalUser, RequireAdmin, RequireAdminSurface,
+    require_admin_surface_middleware,
+};
+pub use http::{AuthIdentityResponse, admin_router, front_router};
+pub use policy::{
+    require_admin, require_admin_surface, require_owner_or_permission, require_permission,
+};
 pub use verifier::{JwtTokenVerifier, TokenVerifier};

@@ -1,12 +1,24 @@
 use cms_core::{Actor, CoreError, CoreResult, ExternalUserId, Permission};
 
-/// Enforces that the caller holds a CMS administrator role.
+/// Enforces that the caller holds a CMS administrator role or flag.
 pub fn require_admin(actor: &Actor) -> CoreResult<()> {
     if actor.is_admin {
         Ok(())
     } else {
         Err(CoreError::Forbidden(
             "administrator privileges required".into(),
+        ))
+    }
+}
+
+/// Enforces that the caller is authorized to access the `blog/admin` surface
+/// (either an administrator or possessing at least one CMS editorial permission).
+pub fn require_admin_surface(actor: &Actor) -> CoreResult<()> {
+    if actor.has_admin_surface_access() {
+        Ok(())
+    } else {
+        Err(CoreError::Forbidden(
+            "admin surface privileges required".into(),
         ))
     }
 }
