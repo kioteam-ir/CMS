@@ -48,10 +48,16 @@ impl BaseUrl {
                     "CMS_BASE_URL is missing host authority after scheme".into(),
                 ));
             }
+            if authority.contains('@') {
+                return Err(CoreError::Validation(
+                    "CMS_BASE_URL must not contain embedded userinfo credentials".into(),
+                ));
+            }
 
             let mount_prefix = normalize_mount_path(path_part)?;
+            let normalized_authority = authority.to_ascii_lowercase();
             Ok(Self {
-                origin: Some(format!("{scheme_lower}://{authority}")),
+                origin: Some(format!("{scheme_lower}://{normalized_authority}")),
                 mount_prefix,
             })
         } else {
@@ -80,20 +86,6 @@ impl BaseUrl {
     pub fn front_prefix(&self) -> String {
         format!("{}/blog/front", self.mount_prefix)
     }
-
-    /// Full public URL for the admin surface when a host origin is configured.
-    pub fn full_admin_url(&self) -> Option<String> {
-        self.origin
-            .as_ref()
-            .map(|origin| format!("{origin}{}", self.admin_prefix()))
-    }
-
-    /// Full public URL for the front surface when a host origin is configured.
-    pub fn full_front_url(&self) -> Option<String> {
-        self.origin
-            .as_ref()
-            .map(|origin| format!("{origin}{}", self.front_prefix()))
-    }
 }
 
 fn normalize_mount_path(raw: &str) -> CoreResult<String> {
@@ -114,6 +106,12 @@ fn normalize_mount_path(raw: &str) -> CoreResult<String> {
                 "CMS_BASE_URL path must not contain dot segments".into(),
             ));
         }
+        if segment.contains(['{', '}', '*']) {
+            return Err(CoreError::Validation(
+                "CMS_BASE_URL path must not contain router wildcard characters ('{', '}', '*')"
+                    .into(),
+            ));
+        }
         segments.push(segment);
     }
 
@@ -132,31 +130,22 @@ mod tests {
             assert_eq!(base.mount_prefix(), "");
             assert_eq!(base.admin_prefix(), "/blog/admin");
             assert_eq!(base.front_prefix(), "/blog/front");
-            assert_eq!(base.full_admin_url(), None);
         }
     }
 
     #[test]
-    fn parses_full_host_url_with_and_without_prefix() {
-        let host_only = BaseUrl::parse("https://example.com/").unwrap();
+    fn parses_full_host_url_lowercasing_origin_for_cors_matching() {
+        let host_only = BaseUrl::parse("https://Example.COM/").unwrap();
         assert_eq!(host_only.origin(), Some("https://example.com"));
         assert_eq!(host_only.mount_prefix(), "");
         assert_eq!(host_only.admin_prefix(), "/blog/admin");
         assert_eq!(host_only.front_prefix(), "/blog/front");
-        assert_eq!(
-            host_only.full_admin_url().as_deref(),
-            Some("https://example.com/blog/admin")
-        );
 
         let with_prefix = BaseUrl::parse("HTTPS://Shop.Example.com:8443/api/v1/").unwrap();
-        assert_eq!(with_prefix.origin(), Some("https://Shop.Example.com:8443"));
+        assert_eq!(with_prefix.origin(), Some("https://shop.example.com:8443"));
         assert_eq!(with_prefix.mount_prefix(), "/api/v1");
         assert_eq!(with_prefix.admin_prefix(), "/api/v1/blog/admin");
         assert_eq!(with_prefix.front_prefix(), "/api/v1/blog/front");
-        assert_eq!(
-            with_prefix.full_front_url().as_deref(),
-            Some("https://Shop.Example.com:8443/api/v1/blog/front")
-        );
     }
 
     #[test]
@@ -169,11 +158,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_base_urls() {
+    fn rejects_invalid_base_urls_userinfo_and_router_wildcards() {
         assert!(BaseUrl::parse("ftp://example.com").is_err());
         assert!(BaseUrl::parse("https://").is_err());
+        assert!(BaseUrl::parse("https://user:pass@example.com").is_err());
         assert!(BaseUrl::parse("https://example.com?debug=1").is_err());
         assert!(BaseUrl::parse("/api/../secret").is_err());
         assert!(BaseUrl::parse("/api//v1").is_err());
+        assert!(BaseUrl::parse("/api/{tenant}").is_err());
+        assert!(BaseUrl::parse("/api/*").is_err());
     }
 }

@@ -33,14 +33,12 @@ struct AdminListQuery {
 }
 
 /// Public reading routes mounted under `blog/front`.
-pub fn front_router(service: Arc<BlogService>, auth: AuthContext) -> Router {
-    let state = BlogHttpState { service, auth };
-
+pub fn front_router(service: Arc<BlogService>) -> Router {
     Router::new()
         .route("/posts", get(list_published_posts))
         .route("/posts/slug/{slug}", get(get_published_post_by_slug))
         .route("/posts/{post_id}", get(get_published_post_by_id))
-        .with_state(state)
+        .with_state(service)
 }
 
 /// Editorial and admin CRUD routes mounted under `blog/admin`.
@@ -57,26 +55,26 @@ pub fn admin_router(service: Arc<BlogService>, auth: AuthContext) -> Router {
 }
 
 async fn list_published_posts(
-    State(state): State<BlogHttpState>,
+    State(service): State<Arc<BlogService>>,
     Query(page): Query<PageRequest>,
 ) -> CoreResult<Json<PageResponse<PostView>>> {
-    let response = state.service.list_published(page).await?;
+    let response = service.list_published(page).await?;
     Ok(Json(response))
 }
 
 async fn get_published_post_by_id(
-    State(state): State<BlogHttpState>,
+    State(service): State<Arc<BlogService>>,
     Path(post_id): Path<PostId>,
 ) -> CoreResult<Json<PostView>> {
-    let post = state.service.get_published_by_id(post_id).await?;
+    let post = service.get_published_by_id(post_id).await?;
     Ok(Json(post))
 }
 
 async fn get_published_post_by_slug(
-    State(state): State<BlogHttpState>,
+    State(service): State<Arc<BlogService>>,
     Path(slug): Path<String>,
 ) -> CoreResult<Json<PostView>> {
-    let post = state.service.get_published_by_slug(&slug).await?;
+    let post = service.get_published_by_slug(&slug).await?;
     Ok(Json(post))
 }
 

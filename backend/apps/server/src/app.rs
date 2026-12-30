@@ -3,11 +3,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, Method, header};
-use cms_auth::debug::{
-    HEADER_DEBUG_ANONYMOUS, HEADER_DEBUG_IS_ADMIN, HEADER_DEBUG_PERMISSIONS, HEADER_DEBUG_ROLES,
-    HEADER_DEBUG_USER_ID, HEADER_DEBUG_USER_NAME,
+use cms_auth::{
+    ALL_DEBUG_HEADERS, AuthContext, JwtTokenVerifier, TokenVerifier,
+    require_admin_surface_middleware,
 };
-use cms_auth::{AuthContext, JwtTokenVerifier, TokenVerifier, require_admin_surface_middleware};
 use cms_authors::{AuthorService, InMemoryAuthorRepository};
 use cms_blog::{BlogService, InMemoryPostRepository};
 use cms_core::{AuthorLookup, CoreError, CoreResult, ModuleInfo, PostId};
@@ -126,10 +125,7 @@ pub fn build_router(
             modules.authors.clone(),
             modules.auth.clone(),
         ))
-        .merge(cms_blog::front_router(
-            modules.blog.clone(),
-            modules.auth.clone(),
-        ))
+        .merge(cms_blog::front_router(modules.blog.clone()))
         .merge(cms_engagement::front_router(
             modules.engagement.clone(),
             modules.auth.clone(),
@@ -179,14 +175,7 @@ fn build_cors_layer(origins: &[String], debug_bypass: bool) -> CoreResult<CorsLa
 
     let mut allowed_headers = vec![header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT];
     if debug_bypass {
-        for debug_header in [
-            HEADER_DEBUG_USER_ID,
-            HEADER_DEBUG_ROLES,
-            HEADER_DEBUG_IS_ADMIN,
-            HEADER_DEBUG_PERMISSIONS,
-            HEADER_DEBUG_USER_NAME,
-            HEADER_DEBUG_ANONYMOUS,
-        ] {
+        for debug_header in ALL_DEBUG_HEADERS {
             allowed_headers.push(HeaderName::from_static(debug_header));
         }
     }

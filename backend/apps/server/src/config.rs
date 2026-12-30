@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 
 use cms_auth::{
     ClaimMapping, DebugAuthConfig, JwtAlgorithm, JwtConfig, JwtKeyMaterial, default_cookie_names,
+    has_admin_role,
 };
 use cms_core::{Actor, CoreError, CoreResult, ExternalUserId, Permission};
 use cms_db::{DatabaseConfig, DatabaseEngine, PoolConfig, StorageNamespace};
@@ -104,9 +105,15 @@ fn load_auth_config() -> CoreResult<AuthConfig> {
 
     if parse_bool_env("CMS_DEBUG_SKIP_AUTH", false)? {
         let user_id = ExternalUserId::new(env_or("CMS_DEBUG_USER_ID", "debug-admin"))?;
-        let roles = match env_opt("CMS_DEBUG_USER_ROLES") {
-            Some(raw) => parse_csv(&raw),
-            None => vec!["admin".to_owned()],
+        let roles_from_env = env_opt("CMS_DEBUG_USER_ROLES").map(|raw| parse_csv(&raw));
+        let roles = match &roles_from_env {
+            Some(configured) => configured.clone(),
+            None => vec![
+                admin_roles
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "admin".to_owned()),
+            ],
         };
         let permissions = env_opt("CMS_DEBUG_USER_PERMISSIONS")
             .map(|raw| {
@@ -119,11 +126,8 @@ fn load_auth_config() -> CoreResult<AuthConfig> {
 
         let is_admin = match env_opt("CMS_DEBUG_IS_ADMIN") {
             Some(_) => parse_bool_env("CMS_DEBUG_IS_ADMIN", true)?,
-            None => roles.iter().any(|r| {
-                admin_roles
-                    .iter()
-                    .any(|admin_role| r.eq_ignore_ascii_case(admin_role))
-            }),
+            None if roles_from_env.is_none() => true,
+            None => has_admin_role(&roles, &admin_roles),
         };
 
         let display_name = Some(env_or("CMS_DEBUG_USER_NAME", "Debug Admin"));
@@ -181,8 +185,7 @@ fn load_auth_config() -> CoreResult<AuthConfig> {
         admin_permissions,
     };
 
-    let cookie_names = env_opt("CMS_JWT_COOKIE_NAMES")
-        .or_else(|| env_opt("CMS_JWT_COOKIE_NAME"))
+    let cookie_names = env_opt("CMS_JWT_COOKIE_NAME")
         .map(|raw| parse_csv(&raw))
         .unwrap_or_else(default_cookie_names);
 
