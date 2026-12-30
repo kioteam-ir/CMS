@@ -46,7 +46,7 @@ struct BlogPostExistenceBridge {
 #[async_trait]
 impl PostExistenceChecker for BlogPostExistenceBridge {
     async fn post_exists(&self, post_id: PostId) -> CoreResult<bool> {
-        self.blog.post_exists(post_id).await
+        self.blog.is_published(post_id).await
     }
 }
 

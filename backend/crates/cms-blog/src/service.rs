@@ -188,9 +188,14 @@ impl BlogService {
         Ok(())
     }
 
-    /// Cross-module query helper used by composition root to check post existence.
-    pub async fn post_exists(&self, id: PostId) -> CoreResult<bool> {
-        self.repo.exists(id).await
+    /// Cross-module query helper used by composition root to check whether a post
+    /// exists and is publicly published (excluding drafts and archived posts).
+    pub async fn is_published(&self, id: PostId) -> CoreResult<bool> {
+        Ok(self
+            .repo
+            .find_by_id(id)
+            .await?
+            .is_some_and(|post| post.status == PostStatus::Published))
     }
 
     async fn enrich_one(&self, post: Post) -> CoreResult<PostView> {

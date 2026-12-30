@@ -186,6 +186,27 @@ async fn full_modular_flow_author_blog_likes_and_comments() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // Draft must also reject front-surface likes and comments
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/blog/front/posts/{post_id}/likes"),
+        Some(&reader_jwt),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/blog/front/posts/{post_id}/comments"),
+        Some(&reader_jwt),
+        Some(json!({ "body": "Commenting on unpublished draft" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     // 3. Admin edits & publishes the post
     let (status, updated) = send_json(
         &app,
@@ -503,6 +524,24 @@ async fn swagger_ui_and_openapi_spec_reflect_base_url_and_security_schemes() {
     let modules = AppModules::in_memory(db, auth);
     let base_url = BaseUrl::parse("https://shop.example.com/api").unwrap();
     let app = build_router(modules, &RouterOptions::new(base_url)).unwrap();
+
+    // Swagger UI handles both `/docs` (redirect or 200) and `/docs/` (200 HTML)
+    let no_slash_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/blog/docs")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        no_slash_response.status().is_success() || no_slash_response.status().is_redirection(),
+        "expected /api/blog/docs without trailing slash to succeed or redirect, got {}",
+        no_slash_response.status()
+    );
 
     // Swagger UI HTML is served under `{base_url}/blog/docs/`
     let ui_response = app
